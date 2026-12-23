@@ -1,0 +1,1120 @@
+# -*- coding: utf-8 -*-
+"""Smoke tests for epub-restyle (stdlib only, synthetic test books).
+
+Run from anywhere:  python tests/test_smoke.py
+Artifacts are left under test-work/unit-<timestamp>/ (nothing is deleted).
+"""
+import json
+import importlib.util
+import html
+import shutil
+import string
+import subprocess
+import sys
+import time
+import zipfile
+from pathlib import Path
+from xml.etree import ElementTree as ET
+from xml.sax.saxutils import escape
+
+ROOT = Path(__file__).resolve().parent.parent
+SCRIPT = ROOT / "scripts" / "epub_restyle.py"
+RUN = ROOT / "test-work" / ("unit-%d" % time.time_ns())
+RUN.mkdir(parents=True)
+
+PSEUDO_JPEG = b"\xff\xd8\xff\xe0epub-restyle-test-image"
+SUFFIX = " -DSH制作.epub"
+USER_REPLY = "确认：页面和图片按报告里的这版做；命名和成品路径也对。"
+CONFIRM_TOPICS = ("pages", "images", "extras", "naming")
+
+
+def run(*args):
+    print("$", "python", *[str(a) for a in args])
+    env = dict(__import__("os").environ, PYTHONIOENCODING="utf-8")
+    r = subprocess.run([sys.executable, str(SCRIPT)] + [str(a) for a in args],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace", env=env)
+    print(r.stdout.strip())
+    if r.stderr.strip():
+        print(r.stderr.strip(), file=sys.stderr)
+    return r
+
+
+def load_restyle_module():
+    spec = importlib.util.spec_from_file_location("epub_restyle_under_test", SCRIPT)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def check_name_patterns():
+    print("\n=== filename patterns ===")
+    mod = load_restyle_module()
+    base = {"author": "作者甲", "title": "作品名", "volume": "3", "label": ""}
+    expected = {
+        ("简", "日翻", False, False): "[作者甲] 作品名 03 [简] (日翻)" + SUFFIX,
+        ("简", "日翻", False, True): "[作者甲] 作品名 03 [简] (日翻) [追加特典]" + SUFFIX,
+        ("简", "日翻", True, False): "[作者甲] 作品名 03 [自制] [简] (日翻~天使)" + SUFFIX,
+        ("简", "日翻", True, True): "[作者甲] 作品名 03 [自制] [简] (日翻~天使) [追加特典]" + SUFFIX,
+        ("简", "台版", False, False): "[作者甲] 作品名 03 [简] (台版)" + SUFFIX,
+        ("简", "台版", False, True): "[作者甲] 作品名 03 [简] (台版) [追加特典]" + SUFFIX,
+        ("简", "台版", True, False): "[作者甲] 作品名 03 [自制] [简] (台版~天使)" + SUFFIX,
+        ("简", "台版", True, True): "[作者甲] 作品名 03 [自制] [简] (台版~天使) [追加特典]" + SUFFIX,
+    }
+    for (script, edition, self_made, bonus), wanted in expected.items():
+        naming = dict(base, script=script, edition=edition, self_made=self_made, bonus=bonus,
+                      label="天使" if self_made else "")
+        got = mod.compose_epub_filename(naming)
+        assert got == wanted, (got, wanted)
+    assert mod.compose_epub_filename(dict(base, script="繁", edition="台版", self_made=False,
+                                          bonus=False, label="")) == "[作者甲] 作品名 03 [繁] (台版)" + SUFFIX
+    assert mod.compose_epub_filename(dict(base, script="繁", edition="台版", self_made=True,
+                                          bonus=False, label="")) == "[作者甲] 作品名 03 [自制] [繁] (台版)" + SUFFIX
+    print("FILENAME PATTERN TEST: PASS")
+
+
+def doc(body, lang="zh-CN"):
+    return ('<?xml version="1.0" encoding="utf-8"?>\n'
+            '<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.1//EN" "http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd">\n'
+            '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" '
+            'xml:lang="%s"><head><title></title></head>'
+            '<body>%s</body></html>' % (lang, body))
+
+
+def make_tiny_ttf(path, title_chars):
+    """Make a legal small TTF that covers title_chars plus one extra glyph."""
+    from fontTools.fontBuilder import FontBuilder
+    from fontTools.pens.ttGlyphPen import TTGlyphPen
+    chars = sorted(set(ord(c) for c in title_chars + "\u989d"))
+    names = {cp: "u%04X" % cp for cp in chars}
+    glyph_order = [".notdef"] + [names[cp] for cp in chars]
+    fb = FontBuilder(1000, isTTF=True)
+    fb.setupGlyphOrder(glyph_order)
+    fb.setupCharacterMap({cp: names[cp] for cp in chars})
+    glyphs = {}
+    metrics = {}
+    for cp in [None] + chars:
+        name = ".notdef" if cp is None else names[cp]
+        pen = TTGlyphPen(None)
+        if cp is not None and not chr(cp).isspace():
+            pen.moveTo((80, 0))
+            pen.lineTo((80, 700))
+            pen.lineTo((420, 700))
+            pen.lineTo((420, 0))
+            pen.closePath()
+        glyphs[name] = pen.glyph()
+        metrics[name] = (500, 0)
+    fb.setupGlyf(glyphs)
+    fb.setupHorizontalMetrics(metrics)
+    fb.setupHorizontalHeader(ascent=800, descent=-200)
+    fb.setupNameTable({"familyName": "Restyle Test Title", "styleName": "Regular",
+                       "uniqueFontIdentifier": "Restyle Test Title Regular",
+                       "fullName": "Restyle Test Title Regular",
+                       "psName": "RestyleTestTitle-Regular", "version": "Version 1.0"})
+    fb.setupOS2(sTypoAscender=800, sTypoDescender=-200, usWinAscent=800, usWinDescent=200)
+    fb.setupPost()
+    fb.save(str(path))
+
+
+def fixture_font_chars(*extra_sources):
+    """Characters a test font must cover: generated pages come from our own
+    code and synthetic source text, so taking a superset of those is safe."""
+    chars = set(string.printable)
+    for p in [SCRIPT, ROOT / "scripts" / "template_clone.py", Path(__file__)]:
+        chars.update(p.read_text(encoding="utf-8"))
+    for source in extra_sources:
+        with zipfile.ZipFile(source) as z:
+            for n in z.namelist():
+                if n.endswith((".xhtml", ".html", ".opf", ".ncx")):
+                    text = html.unescape(z.read(n).decode("utf-8", "replace"))
+                    chars.update(text)
+    return "".join(sorted(c for c in chars if c.isprintable()))
+
+
+def make_source_epub(path, title_only_message=False):
+    files = {}
+    files["mimetype"] = b"application/epub+zip"
+    files["META-INF/container.xml"] = (
+        '<?xml version="1.0"?><container version="1.0" '
+        'xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles>'
+        '<rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>'
+        '</rootfiles></container>').encode("utf-8")
+    manifest = [
+        ("ncx", "toc.ncx", "application/x-dtbncx+xml"),
+        ("cover-img", "Images/cover.jpg", "image/jpeg"),
+        ("color1", "Images/color1.jpg", "image/jpeg"),
+        ("color2", "Images/color2.jpg", "image/jpeg"),
+        ("inline1", "Images/inline1.jpg", "image/jpeg"),
+        ("inline2", "Images/inline2.jpg", "image/jpeg"),
+        ("divider1", "Images/divider1.jpg", "image/jpeg"),
+        ("titleart", "Images/title-art.png", "image/png"),
+        ("spare", "Images/spare.png", "image/png"),
+        ("coverpage", "Text/Cover.xhtml", "application/xhtml+xml"),
+        ("illus", "Text/Illustrations.xhtml", "application/xhtml+xml"),
+        ("intro", "Text/zwji.xhtml", "application/xhtml+xml"),
+        ("credits", "Text/zzxx.xhtml", "application/xhtml+xml"),
+        ("ch1", "Text/ch1.xhtml", "application/xhtml+xml"),
+        ("break", "Text/break.xhtml", "application/xhtml+xml"),
+        ("ch2", "Text/ch2.xhtml", "application/xhtml+xml"),
+        ("afterword", "Text/ch3.xhtml", "application/xhtml+xml"),
+    ]
+    files["OEBPS/content.opf"] = (
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        '<package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="bookid">'
+        '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:opf="http://www.idpf.org/2007/opf">'
+        '<dc:title>测试之书</dc:title><dc:creator opf:role="aut">作者甲</dc:creator>'
+        '<dc:language>zh-CN</dc:language><dc:identifier id="bookid">urn:uuid:00000000-0000-0000-0000-000000000001</dc:identifier>'
+        '<dc:subject>旧主题</dc:subject><dc:source>测试来源社</dc:source>'
+        '<dc:description>一段测试简介。第二行。</dc:description><meta name="cover" content="cover-img"/>'
+        '</metadata><manifest>'
+        + "".join('<item id="%s" href="%s" media-type="%s"/>' % x for x in manifest)
+        + '</manifest><spine toc="ncx">'
+          '<itemref idref="coverpage"/><itemref idref="illus"/>'
+          '<itemref idref="intro"/><itemref idref="credits"/>'
+          '<itemref idref="ch1"/><itemref idref="break"/><itemref idref="ch2"/><itemref idref="afterword"/>'
+          '</spine><guide><reference type="cover" href="Text/Cover.xhtml" title="封面"/></guide></package>'
+    ).encode("utf-8")
+    nav = [
+        ("n1", "封面", "Text/Cover.xhtml"),
+        ("n2", "插图", "Text/Illustrations.xhtml"),
+        ("n3", "简介", "Text/zwji.xhtml"),
+        ("n4", "制作信息", "Text/zzxx.xhtml"),
+        ("n5", "第一章 开始", "Text/ch1.xhtml"),
+        ("n6", "第二章 继续", "Text/ch2.xhtml"),
+        ("n7", "后记", "Text/ch3.xhtml"),
+    ]
+    files["OEBPS/toc.ncx"] = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        '<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><head>'
+        '<meta name="dtb:uid" content="urn:uuid:00000000-0000-0000-0000-000000000001"/></head>'
+        '<docTitle><text>测试之书</text></docTitle><navMap>'
+        + "".join('<navPoint id="%s" playOrder="%d"><navLabel><text>%s</text></navLabel><content src="%s"/></navPoint>'
+                  % (nid, i + 1, escape(label), src) for i, (nid, label, src) in enumerate(nav))
+        + '</navMap></ncx>').encode("utf-8")
+    files["OEBPS/Styles/style.css"] = b"body { margin: 0; }\n"
+    files["OEBPS/Images/cover.jpg"] = PSEUDO_JPEG + b"-cover"
+    files["OEBPS/Images/color1.jpg"] = PSEUDO_JPEG + b"-color1"
+    files["OEBPS/Images/color2.jpg"] = PSEUDO_JPEG + b"-color2"
+    files["OEBPS/Images/inline1.jpg"] = PSEUDO_JPEG + b"-inline1"
+    files["OEBPS/Images/inline2.jpg"] = PSEUDO_JPEG + b"-inline2"
+    files["OEBPS/Images/divider1.jpg"] = PSEUDO_JPEG + b"-divider1"
+    files["OEBPS/Images/title-art.png"] = PSEUDO_JPEG + b"-title-art"
+    files["OEBPS/Images/spare.png"] = PSEUDO_JPEG + b"-spare"
+    files["OEBPS/Images/orphan.png"] = PSEUDO_JPEG + b"-orphan"
+    files["OEBPS/Text/Cover.xhtml"] = doc('<div><img src="../Images/cover.jpg" alt="cover"/></div>').encode("utf-8")
+    files["OEBPS/Text/Illustrations.xhtml"] = doc(
+        '<div><img src="../Images/color1.jpg" alt="c1"/><img src="../Images/color2.jpg" alt="c2"/></div>').encode("utf-8")
+    files["OEBPS/Text/zwji.xhtml"] = doc(
+        '<div><h2>内容简介</h2><p>第一段简介。</p><p>第二段简介。</p></div>').encode("utf-8")
+    if title_only_message:
+        files["OEBPS/Text/zzxx.xhtml"] = doc(
+            '<div><h2>制作信息</h2><p>测试之书</p></div>').encode("utf-8")
+    else:
+        files["OEBPS/Text/zzxx.xhtml"] = doc(
+            '<div><h2>制作信息</h2><p>作者：作者甲</p><p>翻译：测试译者</p>'
+            '<p>百合会：<a href="https://bbs.yamibo.com/">bbs.yamibo.com</a></p>'
+            '<p>来源：https://example.com/book?id=1&amp;v=2。</p>'
+            '<p>──────────────</p>'
+            '<p>本书所用素材均来源于网络，仅作参考学习之用，请勿用于商业用途</p>'
+            '<p>如果喜欢本书，请购买正版</p>'
+            '<p>禁止未经过授权就转载资源到任何地方，也禁止在任何地方要资源，请尊重汉化组的劳动成果</p>'
+            '</div>').encode("utf-8")
+    files["OEBPS/Text/ch1.xhtml"] = doc(
+        '<div><h1>第一章 开始</h1><p><br /></p>'
+        '<p>第一段：甲 &amp; 乙 &lt;丙&gt;。</p>'
+        '<p>第二段，保留标点“？”。<a epub:type="noteref" href="#fn1" id="ref1">[1]</a></p>'
+        '<p>第三段含第二个<a epub:type="noteref" href="#fn2">注</a>。</p>'
+        '<p class="asterisk">＊　＊　＊</p>'
+        '<p>◆　◇　◆</p>'
+        '<p>……</p>'
+        '<p>第四段，<em>保留的强调</em>。</p>'
+        '<p>　　１９３１年<span class="tcy">12</span>月<span class="tcy">31</span>日　傍晚</p>'
+        '<p>　　ＢＡＣＣＡＮＯ！是英文。</p>'
+        '<p>　　<span class="x">开</span>头　带空格的<span>中间</span>句子。</p>'
+        '<p><img src="../Images/inline2.jpg" alt=""/></p>'
+        '<p><br /></p>'
+        '<p>图片后面的正文。</p>'
+        '<h2>带注的小标题<a epub:type="noteref" href="#fn3">[3]</a></h2>'
+        '<p><br /></p>'
+        '<p>重复引用<a epub:type="noteref" href="#fn1">[1]</a>。</p>'
+        '<aside epub:type="footnote" id="fn1"><p>第一条注释，<em>保留注释里的强调</em>。</p></aside>'
+        '<aside epub:type="footnote" id="fn2"><p>第二条注释。</p></aside>'
+        '<aside epub:type="footnote" id="fn3"><p>第三条注释。</p></aside></div>').encode("utf-8")
+    files["OEBPS/Text/ch2.xhtml"] = doc(
+        '<div><h1>第二章 继续</h1><p>第二章的句子。</p>'
+        '<p>另一页的注释<a epub:type="noteref" href="#n1">1</a>。</p>'
+        '<p><img src="../Images/inline1.jpg" alt=""/></p>'
+        '<aside epub:type="footnote" id="n1"><p>第二章的注释。</p></aside></div>').encode("utf-8")
+    files["OEBPS/Text/break.xhtml"] = doc(
+        '<div><img src="../Images/divider1.jpg" alt="chapter divider"/></div>').encode("utf-8")
+    files["OEBPS/Text/ch3.xhtml"] = doc(
+        '<div><h1>后记</h1><p>后记里的句子。</p>'
+        '<p>　　１９３１年<span class="tcy">12</span>月<span class="tcy">31</span>日　傍晚。</p>'
+        '<p>　　后记<span class="x">保留</span>内容　还有ＢＡＣＣＡＮＯ。</p></div>').encode("utf-8")
+    with zipfile.ZipFile(path, "w") as z:
+        zi = zipfile.ZipInfo("mimetype")
+        zi.compress_type = zipfile.ZIP_STORED
+        z.writestr(zi, files.pop("mimetype"))
+        for name, data in files.items():
+            z.writestr(name, data)
+
+
+def rewrite_zip_members(path, replacements):
+    """Replace selected members of a synthetic source EPUB, keeping ZIP order."""
+    with zipfile.ZipFile(path) as z:
+        entries = [(info, z.read(info.filename)) for info in z.infolist()]
+    tmp = path.with_name(path.stem + "-rewrite.epub")
+    with zipfile.ZipFile(tmp, "w") as z:
+        for info, data in entries:
+            z.writestr(info, replacements.get(info.filename, data))
+    tmp.replace(path)
+
+
+def test_epub_mode():
+    print("\n=== EPUB mode ===")
+    out = RUN / "epub"
+    src = RUN / "synthetic-source.epub"
+    make_source_epub(src)
+    r = run("inspect-epub", src, "--out", out)
+    assert r.returncode == 0
+    plan = json.loads((out / "plan.json").read_text(encoding="utf-8"))
+    assert plan["cover"] == "OEBPS/Images/cover.jpg"
+    assert plan["candidates"]["front_images"] == ["OEBPS/Images/color1.jpg", "OEBPS/Images/color2.jpg"]
+    assert [s["title"] for s in plan["sections"]] == ["第一章 开始", "第二章 继续"]
+    assert all(it["type"] == "text" for s in plan["sections"] for it in s["items"])
+    assert plan["postscript"] and plan["postscript"]["items"][0]["source"] == "OEBPS/Text/ch3.xhtml"
+    # 原书的制作信息页、简介页要按标题/标签识别到固定模板页，不能当正文。
+    assert plan["summary"] == {"text": "第一段简介。\n第二段简介。", "source": "OEBPS/Text/zwji.xhtml"}
+    assert plan["message"]["items"] == [{"type": "text", "source": "OEBPS/Text/zzxx.xhtml"}]
+    # 文章之间的纯图片页默认不合并；必须由用户确认彩页 / 隔页 / 插图归属。
+    assert plan["illustrations"] == [] and plan["dividers"] == []
+    between = plan["candidates"]["between_images"]
+    assert len(between) == 1 and between[0]["source"] == "OEBPS/Images/divider1.jpg"
+    assert between[0]["doc"] == "OEBPS/Text/break.xhtml"
+    assert between[0]["after"] == "OEBPS/Text/ch1.xhtml"
+    assert between[0]["before"] == "OEBPS/Text/ch2.xhtml"
+    assert between[0]["before_section"] == 1 and between[0]["after_section"] == 0
+    assert between[0]["after_title"] == "第一章 开始" and between[0]["before_title"] == "第二章 继续"
+    report_text = (out / "report.md").read_text(encoding="utf-8")
+    assert "制作信息页" in report_text and "简介页" in report_text
+    assert "between_images" in report_text and "隔页" in report_text
+    assert "https://www.likefont.com/" in report_text and "超级字体整合包 XZ" in report_text
+    assert (out / ".epub-maker-workdir.json").is_file()
+    assert {x["source"] for x in plan["extra_images"]} >= {
+        "OEBPS/Images/color1.jpg", "OEBPS/Images/color2.jpg",
+        "OEBPS/Images/divider1.jpg", "OEBPS/Images/title-art.png",
+        "OEBPS/Images/spare.png"}
+    assert all(x["keep"] is None for x in plan["extra_images"])
+    assert plan["ebook"] is None
+    assert plan["output"] is None and plan["output_dir"] is None and not plan["output_confirmed"]
+    assert plan["naming"]["title"] == "测试之书" and plan["naming"]["edition"] == ""
+    assert plan["metadata"]["title"] == "测试之书"
+    assert plan["metadata"]["source"] == "测试来源社"
+    assert plan["confirmations"] == {**{topic: None for topic in CONFIRM_TOPICS}, "japanese": None}
+
+    # 确认门槛：检查完成不等于用户确认。还没收到用户回复时，不能靠自设路径/确认构建。
+    r = run("build", out / "plan.json")
+    assert r.returncode != 0 and "missing user confirmations" in r.stderr.lower(), r.stderr
+    assert not (out / "restyled.epub").exists()
+    r = run("name", out / "plan.json", "--user-said", USER_REPLY)
+    assert r.returncode != 0 and "preview" in r.stderr.lower(), r.stderr
+    assert json.loads((out / "plan.json").read_text(encoding="utf-8"))["output_confirmed"] is False
+
+    # 用户确认后的决定（测试夹具）
+    plan["illustrations"] = ["OEBPS/Images/color1.jpg", "OEBPS/Images/color2.jpg"]
+    plan["dividers"] = [{"source": "OEBPS/Images/divider1.jpg", "before_section": 1,
+                         "starts_chapter": True}]
+    plan["items"] = [{"source": "OEBPS/Images/title-art.png"},
+                     {"source": "OEBPS/Images/spare.png"}]
+    # The fixture's user reply: drop color/divider used through their own
+    # roles, keep title-art and spare under chosen names.
+    plan["extra_images"] = [
+        {"source": "OEBPS/Images/color1.jpg", "keep": False},
+        {"source": "OEBPS/Images/color2.jpg", "keep": False},
+        {"source": "OEBPS/Images/divider1.jpg", "keep": False},
+        {"source": "OEBPS/Images/title-art.png", "keep": True, "name": "item01.png"},
+        {"source": "OEBPS/Images/spare.png", "keep": True, "name": "item02.png"},
+    ]
+    plan["naming"].update({"author": "作者甲", "title": "测试之书", "volume": "03",
+                           "edition": "日翻", "script": "简", "self_made": False,
+                           "label": "", "bonus": False})
+    fonts = out / "fonts"
+    fonts.mkdir(exist_ok=True)
+    all_chars = fixture_font_chars(src)
+    make_tiny_ttf(fonts / "illus1.ttf", all_chars)
+    make_tiny_ttf(fonts / "title2.ttf", "作者甲")
+    make_tiny_ttf(fonts / "title1.ttf", "测试之书")
+    (out / "extra.css").write_text(".book-title { color: #123456; }\n", encoding="utf-8")
+    plan["extra_css"] = "extra.css"
+    (out / "title.xhtml").write_text(
+        doc('<div class="center illus1"><p class="tilh em26 title1 book-title">测试之书</p>'
+            '<p class="em16 title2 tco1">作者甲</p>'
+            '<img alt="装饰" src="../Images/item01.png"/></div>'), encoding="utf-8")
+    plan["title_xhtml"] = "title.xhtml"
+    (out / "plan.json").write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    # 测试夹具模拟用户逐项回复：只有真实回复才能经 CLI 记录为确认。
+    r = run("confirm", out / "plan.json", *CONFIRM_TOPICS, "--user-said", USER_REPLY)
+    assert r.returncode == 0, r.stderr
+    plan = json.loads((out / "plan.json").read_text(encoding="utf-8"))
+    assert all(plan["confirmations"][topic]["user_said"] == USER_REPLY for topic in CONFIRM_TOPICS)
+    assert plan["confirmations"]["japanese"] is None
+    # 页面/图片/特典/命名已确认，但还没回答“有没有日文原档”，build 必须继续拒绝。
+    r = run("build", out / "plan.json")
+    assert r.returncode != 0 and "japanese" in (r.stderr + r.stdout).lower(), r.stderr
+    assert not (out / "restyled.epub").exists()
+    # 泛用 confirm 不能冒充 japanese 专用记录。
+    r = run("confirm", out / "plan.json", "japanese", "--user-said", USER_REPLY)
+    assert r.returncode != 0
+    r = run("confirm", out / "plan.json", "pages", "--user-said", "   ")
+    assert r.returncode != 0 and "user's actual reply" in r.stderr.lower()
+    r = run("japanese", out / "plan.json", "--user-said", "没有日文原版，不用对照。")
+    assert r.returncode == 0, r.stderr
+    plan = json.loads((out / "plan.json").read_text(encoding="utf-8"))
+    assert plan["japanese"]["decision"] == "none" and plan["japanese"]["edits"] == []
+    # 任何副封面的制作方式（含是否沿用模板）都必须先由用户确认。
+    r = run("template-title", out / "plan.json", "--value", "custom",
+            "--user-said", "副封面采用模板样式，只替换成这本书的文字。")
+    assert r.returncode == 0, r.stderr
+
+    # 未给出并确认成品路径：build 必须拒绝；name 只产生待确认的路径
+    r = run("build", out / "plan.json")
+    assert r.returncode != 0 and not (out / "restyled.epub").exists()
+    deliver_dir = RUN / "delivered"
+    r = run("name", out / "plan.json", "--dir", deliver_dir)
+    assert r.returncode == 0, r.stderr
+    plan = json.loads((out / "plan.json").read_text(encoding="utf-8"))
+    final_epub = deliver_dir / ("[作者甲] 测试之书 03 [简] (日翻)" + SUFFIX)
+    assert plan["output_confirmed"] is False and Path(plan["output"]) == final_epub.resolve()
+    assert plan["metadata"]["title"] == "测试之书 03"
+    assert plan["metadata"]["creator"] == "作者甲" and plan["metadata"]["creators"] == ["作者甲"]
+    assert plan["metadata"]["language"] == "zh-CN" and plan["metadata"]["subjects"] == ["轻小说"]
+    assert plan["metadata"]["rights"] == "制作者：DSH" and plan["metadata"]["source"] == "测试来源社"
+    assert "[作者甲] 测试之书 03 [简] (日翻)" + SUFFIX in r.stdout
+    r = run("build", out / "plan.json")
+    assert r.returncode != 0 and not final_epub.exists()
+    # 没有“看到 name 给出的文件名再确认”的单命令捷径，旧的布尔开关也已被移除。
+    r = run("name", out / "plan.json", "--dir", deliver_dir, "--user-said", USER_REPLY)
+    assert r.returncode != 0 and "preview" in r.stderr.lower(), r.stderr
+    assert json.loads((out / "plan.json").read_text(encoding="utf-8"))["output_confirmed"] is False
+    r = run("name", out / "plan.json", "--confirm")
+    assert r.returncode != 0
+    # 自己把布尔值改成 true 也不够：必须有对应用户原话和路径记录。
+    forged = json.loads((out / "plan.json").read_text(encoding="utf-8"))
+    forged["output_confirmed"] = True
+    forged_path = out / "plan-forged.json"
+    forged_path.write_text(json.dumps(forged, ensure_ascii=False, indent=2), encoding="utf-8")
+    r = run("build", forged_path)
+    assert r.returncode != 0 and "output path was not confirmed by the user" in r.stderr.lower(), r.stderr
+    assert not final_epub.exists()
+
+    r = run("name", out / "plan.json", "--user-said", USER_REPLY)
+    assert r.returncode == 0, r.stderr
+    plan = json.loads((out / "plan.json").read_text(encoding="utf-8"))
+    assert plan["output_confirmed"] is True
+    assert plan["output_confirmation"]["user_said"] == USER_REPLY
+    assert plan["output_confirmation"]["output"] == plan["output"]
+
+    # Explicit opt-in keeps the old convenience subsetting behavior for this
+    # fixture; the default full-font path is exercised right after.
+    r = run("build", out / "plan.json", "--subset-fonts")
+    assert r.returncode == 0 and "BUILD OK" in r.stdout
+    report = json.loads((out / "build-report.json").read_text(encoding="utf-8"))
+    assert report["blank_pages"] == [], report["blank_pages"]
+    assert report["fonts_missing"] == [] and report["fonts"] == ["illus1.ttf", "title1.ttf", "title2.ttf"]
+    assert report["unused_images"] == ["OEBPS/Images/orphan.png"], report["unused_images"]
+    assert "UNUSED IMAGES" in r.stdout and "OEBPS/Images/orphan.png" in r.stdout
+    assert report["packaged_images"] == ["001.jpg", "002.jpg", "co1.jpg", "co2.jpg", "cover.jpg",
+                                         "divider01.jpg", "item01.png", "item02.png", "note.png"], report["packaged_images"]
+    assert {x["file"] for x in report["font_subsetting"]["subsetted"]} == {"illus1.ttf", "title1.ttf", "title2.ttf"}
+    assert report["font_subsetting"]["errors"] == [], report["font_subsetting"]
+    assert {x["file"]: x["scope"] for x in report["font_subsetting"]["subsetted"]} == {
+        "title1.ttf": "title", "title2.ttf": "title", "illus1.ttf": "illus"}
+    by_font = report["font_subsetting"]["characters_by_font"]
+    assert by_font["title1.ttf"] == len("测试之书") and by_font["title2.ttf"] == len("作者甲"), by_font
+    assert by_font["illus1.ttf"] > 0, by_font
+
+    # Default: supplied complete font bytes are embedded unchanged and
+    # fontTools is not required. No --subset-fonts flag is passed here.
+    supplied = {name: (out / "fonts" / name).read_bytes()
+                for name in ("illus1.ttf", "title1.ttf", "title2.ttf")}
+    r = run("build", out / "plan.json")
+    assert r.returncode == 0 and "BUILD OK" in r.stdout
+    report = json.loads((out / "build-report.json").read_text(encoding="utf-8"))
+    fs = report["font_subsetting"]
+    assert fs["mode"] == "full" and fs["enabled"] is False, fs
+    assert fs["subsetted"] == [] and fs["errors"] == [] and fs["missing_glyphs"] == {}, fs
+    assert {x["file"]: x["bytes"] for x in fs["kept_full"]} == {
+        name: len(data) for name, data in supplied.items()}, fs
+    with zipfile.ZipFile(final_epub) as z:
+        for name, data in supplied.items():
+            assert z.read("OEBPS/Fonts/" + name) == data, name
+    # Rebuild again with explicit opt-in so all legacy subset-specific checks
+    # above have already run, and the remaining assertions see a valid EPUB.
+    r = run("build", out / "plan.json", "--subset-fonts")
+    assert r.returncode == 0 and "BUILD OK" in r.stdout
+    report = json.loads((out / "build-report.json").read_text(encoding="utf-8"))
+    assert report["dividers"][0]["starts_chapter"] is True
+    r = run("verify", out / "plan.json")
+    assert r.returncode == 0 and "VERIFY: PASS" in r.stdout
+
+    with zipfile.ZipFile(final_epub) as z:
+        names = z.namelist()
+        assert names[0] == "mimetype" and z.getinfo("mimetype").compress_type == zipfile.ZIP_STORED
+        for required in ("OEBPS/Text/cover.xhtml", "OEBPS/Text/title.xhtml", "OEBPS/Text/message.xhtml",
+                         "OEBPS/Text/summary.xhtml", "OEBPS/Text/illus1.xhtml", "OEBPS/Text/illus2.xhtml",
+                         "OEBPS/Text/contents.xhtml", "OEBPS/Text/Section000.xhtml",
+                         "OEBPS/Text/Postscript.xhtml", "OEBPS/Styles/style.css", "OEBPS/toc.ncx"):
+            assert required in names, required
+        assert "OEBPS/Text/Section001.xhtml" in names and "OEBPS/Text/Section002.xhtml" not in names
+        assert "OEBPS/Text/Ebook.xhtml" not in names
+        assert z.read("OEBPS/Images/note.png") == (ROOT / "assets" / "Images" / "note.png").read_bytes()
+        assert report["pages"].index("Divider001.xhtml") == report["pages"].index("Section001.xhtml") - 1
+        css = z.read("OEBPS/Styles/style.css")
+        assert css.startswith((ROOT / "assets" / "style.css").read_bytes().rstrip(b"\r\n"))
+        assert ".book-title { color: #123456; }" in css.decode("utf-8")
+        assert '<style' not in z.read("OEBPS/Text/title.xhtml").decode("utf-8")
+        assert 'style="' not in z.read("OEBPS/Text/title.xhtml").decode("utf-8")
+        assert z.read("OEBPS/Images/co1.jpg") == PSEUDO_JPEG + b"-color1"
+        assert z.read("OEBPS/Images/co2.jpg") == PSEUDO_JPEG + b"-color2"
+        sec = z.read("OEBPS/Text/Section000.xhtml").decode("utf-8")
+        assert '<p class="pius1">第一章 开始</p>' in sec
+        assert '<p class="biaoti1">＊　＊　＊</p>' in sec
+        assert '<p class="biaoti1">◆　◇　◆</p>' in sec
+        assert '<p>……</p>' in sec
+        assert '<em>保留的强调</em>' in sec and "第一段：甲 &amp; 乙 &lt;丙&gt;。" in sec
+        assert "</p>\n\n    <p" in sec, "top-level正文 tags must be separated by a blank line"
+        assert '<a class="duokan-footnote" epub:type="noteref" href="#note1" id="note_ref1">' in sec
+        assert '<a class="duokan-footnote" epub:type="noteref" href="#note2" id="note_ref2">' in sec
+        assert '<aside epub:type="footnote" id="note1"><a href="#note_ref1"></a><ol class="duokan-footnote-content" style="list-style:none"><li class="duokan-footnote-item" id="note1" value="1">第一条注释，<em>保留注释里的强调</em>。</li></ol></aside>' in sec
+        assert '<li class="duokan-footnote-item" id="note2" value="2">第二条注释。</li>' in sec
+        assert '第二段，保留标点“？”。<a class="duokan-footnote" epub:type="noteref" href="#note1"' in sec
+        assert "[1]" not in sec and ">注</a>" not in sec
+        assert '<p class="biaoti2">带注的小标题<a class="duokan-footnote" epub:type="noteref" href="#note3" id="note_ref3">' in sec
+        # Only a pius1 chapter title loses the generated blank paragraph. A
+        # blank paragraph after the biaoti2 subheading must be preserved.
+        h2_at = sec.index('<p class="biaoti2">')
+        assert h2_at < sec.index('<p><br /></p>', h2_at) < sec.index('重复引用', h2_at), sec
+        assert 'href="#note1" id="note_ref4"' in sec
+        assert sec.count('<aside epub:type="footnote"') == 3
+        assert sec.index('id="note_ref1"') < sec.index('<aside epub:type="footnote" id="note1"')
+        assert sec.index('<aside epub:type="footnote" id="note1"') < sec.index('id="note_ref2"')
+        assert '<p><br /></p>' not in sec.split('<p class="pius1">第一章 开始</p>', 1)[1].split('<p>第一段', 1)[0]
+        assert '<p>1931年12月31日 傍晚</p>' in sec
+        assert '<p>BACCANO！是英文。</p>' in sec
+        assert '<p>开头 带空格的中间句子。</p>' in sec
+        assert '<span' not in sec
+        mid_img = '<div class="illus duokan-image-single"><img alt="001" src="../Images/001.jpg"/></div>'
+        after_img = sec.index(mid_img)
+        text_after_img = sec.index('<p>图片后面的正文。</p>', after_img)
+        assert sec[after_img:text_after_img].count('<p><br /></p>') == 1
+        assert after_img < sec.index('<p><br /></p>', after_img) < text_after_img
+        sec2 = z.read("OEBPS/Text/Section001.xhtml").decode("utf-8")
+        assert '<p class="pius1">第二章 继续</p>' in sec2 and 'src="../Images/002.jpg"' in sec2
+        assert 'href="#note1" id="note_ref1"' in sec2 and "note_ref2" not in sec2
+        assert sec2.rstrip().endswith('</div>\n</body>\n</html>')
+        assert '<p><br /></p>' not in sec2.split('../Images/002.jpg')[1].split('</div>')[1]
+        divider = z.read("OEBPS/Text/Divider001.xhtml").decode("utf-8")
+        assert 'src="../Images/divider01.jpg"' in divider
+        contents = z.read("OEBPS/Text/contents.xhtml").decode("utf-8")
+        assert 'href="Divider001.xhtml"' in contents and "第二章 继续" in contents
+        post = z.read("OEBPS/Text/Postscript.xhtml").decode("utf-8")
+        assert '<h4 class="illus1">后记</h4>' in post and "后记里的句子。" in post
+        assert '<p>1931年12月31日 傍晚。</p>' in post
+        assert '<p>后记保留内容 还有BACCANO。</p>' in post and '<span' not in post
+        assert 'src="../Images/002.jpg"' not in post
+        assert z.read("OEBPS/Images/001.jpg") == PSEUDO_JPEG + b"-inline2"
+        assert z.read("OEBPS/Images/002.jpg") == PSEUDO_JPEG + b"-inline1"
+        assert z.read("OEBPS/Images/divider01.jpg") == PSEUDO_JPEG + b"-divider1"
+        assert z.read("OEBPS/Images/item01.png") == PSEUDO_JPEG + b"-title-art"
+        assert z.read("OEBPS/Images/item02.png") == PSEUDO_JPEG + b"-spare"
+        assert "OEBPS/Images/spare.png" not in names and "OEBPS/Images/orphan.png" not in names
+        assert "OEBPS/Images/note.png" in names
+        message = z.read("OEBPS/Text/message.xhtml").decode("utf-8")
+        assert '<h4 class="illus1">制作信息</h4>' in message
+        assert '<div class="illus1 center">' in message
+        assert '<p class="message">作者：作者甲</p>' in message
+        assert '<p class="message">翻译：测试译者</p>' in message
+        assert '<a href="https://bbs.yamibo.com/">bbs.yamibo.com</a>' in message
+        assert '<a href="https://example.com/book?id=1&amp;v=2">https://example.com/book?id=1&amp;v=2</a>。' in message
+        assert '<p class="message center">──────────────</p>' in message
+        assert '<div class="em08 center">' in message
+        assert '<p class="message">如果喜欢本书，请购买正版</p>' in message
+        assert '<p class="message" style="color: red">禁止未经过授权就转载资源到任何地方，也禁止在任何地方要资源，请尊重汉化组的劳动成果</p>' in message
+        assert message.index('class="illus1 center"') < message.index('class="message center"') < message.index('class="em08 center"')
+        summary = z.read("OEBPS/Text/summary.xhtml").decode("utf-8")
+        assert '<h4 class="illus1">简介</h4>' in summary
+        assert "<p>第一段简介。</p>" in summary and "<p>第二段简介。</p>" in summary
+        assert "目录" not in z.read("OEBPS/Text/contents.xhtml").decode("utf-8")  # reference uses Contents
+        ncx = z.read("OEBPS/toc.ncx").decode("utf-8")
+        assert "第一章 开始" in ncx and "后记" in ncx and "Section000.xhtml" in ncx
+        assert "<docTitle>\n    <text>测试之书 03</text>\n  </docTitle>" in ncx
+        assert 'src="Text/Divider001.xhtml"' in ncx
+        assert 'src="Text/Section001.xhtml"' not in ncx
+        opf = z.read("OEBPS/content.opf").decode("utf-8")
+        assert "<dc:title>测试之书 03</dc:title>" in opf
+        assert '<dc:creator opf:role="aut">作者甲</dc:creator>' in opf
+        assert "<dc:language>zh-CN</dc:language>" in opf
+        assert "<dc:subject>轻小说</dc:subject>" in opf
+        assert "<dc:source>测试来源社</dc:source>" in opf
+        assert "<dc:rights>制作者：DSH</dc:rights>" in opf
+        assert "<dc:creator>作者甲</dc:creator>" not in opf and "雪子" not in opf
+        from io import BytesIO
+        from fontTools.ttLib import TTFont
+        with TTFont(BytesIO(z.read("OEBPS/Fonts/title1.ttf"))) as embedded:
+            chars = set(embedded.getBestCmap())
+            assert all(ord(c) in chars for c in "测试之书")
+            assert ord("额") not in chars
+            assert embedded["name"].getDebugName(1) == "Restyle Test Title"
+            assert "Regular" in (embedded["name"].getDebugName(2) or "")
+            assert len(z.read("OEBPS/Fonts/title1.ttf")) < (fonts / "title1.ttf").stat().st_size
+    # Pure title-only colophon body must be flagged for an explicit user question.
+    only = RUN / "synthetic-titleonly.epub"
+    make_source_epub(only, title_only_message=True)
+    only_out = RUN / "epub-titleonly"
+    r = run("inspect-epub", only, "--out", only_out)
+    assert r.returncode == 0
+    only_plan = json.loads((only_out / "plan.json").read_text(encoding="utf-8"))
+    assert only_plan["candidates"]["message_title_only"] is True
+    only_report = (only_out / "report.md").read_text(encoding="utf-8")
+    assert "正文仅一行" in only_report and "向用户确认" in only_report
+    print("EPUB MODE TEST: PASS")
+
+
+def make_loose_fixture():
+    src = RUN / "loose-src"
+    img = src / "images"
+    fonts = src / "fonts"
+    img.mkdir(parents=True)
+    fonts.mkdir(parents=True)
+    (img / "cover.jpg").write_bytes(PSEUDO_JPEG + b"-cover")
+    (img / "co1.jpg").write_bytes(PSEUDO_JPEG + b"-co1")
+    (img / "001.jpg").write_bytes(PSEUDO_JPEG + b"-inline1")
+    (img / "unused.jpg").write_bytes(PSEUDO_JPEG + b"-unused")
+    make_tiny_ttf(fonts / "illus1.ttf", fixture_font_chars())
+    (src / "book.txt").write_text(
+        "第一章 起点\n\n　　这是第一段，`不是代码`，只是一段文字。\n"
+        "　　这是第二段，含有 A & B 和 <尖括号>。\n\n## 一个小节\n　　\n"
+        "　　小节里的段落一。\n\n第二章 继续\n　　第二章的段落。\n\n后记\n　　这是后记的文字。\n",
+        encoding="utf-8")
+    return src
+
+
+def test_loose_mode():
+    print("\n=== loose mode ===")
+    src = make_loose_fixture()
+    out = RUN / "loose"
+    r = run("inspect-loose", "--title", "散件测试书", "--author", "作者乙",
+            "--text", src / "book.txt", "--images", src / "images", "--fonts", src / "fonts", "--out", out)
+    assert r.returncode == 0
+    loose_report = (out / "report.md").read_text(encoding="utf-8")
+    assert "https://www.likefont.com/" in loose_report and "超级字体整合包 XZ" in loose_report
+    plan = json.loads((out / "plan.json").read_text(encoding="utf-8"))
+    assert plan["cover"] == "auto" and plan["illustrations"] == "auto"
+    assert [s["title"] for s in plan["sections"]] == ["第一章 起点", "第二章 继续"]
+    assert plan["postscript"]["title"] == "后记"
+    first = json.loads((out / "blocks" / "Section000.json").read_text(encoding="utf-8"))
+    kinds = [b["kind"] for b in first]
+    assert kinds == ["heading", "para", "para", "subhead", "para"], kinds
+    assert first[2]["text"] == "这是第二段，含有 A & B 和 <尖括号>。"
+    assert first[2]["html"] == "这是第二段，含有 A &amp; B 和 &lt;尖括号&gt;。"
+    assert plan["output"] is None and plan["output_dir"] is None and not plan["output_confirmed"]
+    assert plan["confirmations"] == {**{topic: None for topic in CONFIRM_TOPICS}, "japanese": None}
+
+    # 用户已把正文图 001.jpg 放好并指定位置；agent 只插入图片块
+    first.insert(3, {"kind": "image", "src": "001.jpg"})
+    (out / "blocks" / "Section000.json").write_text(json.dumps(first, ensure_ascii=False, indent=2), encoding="utf-8")
+    plan["naming"].update({"author": "作者乙", "title": "散件测试书", "volume": "12",
+                           "edition": "台版", "script": "繁", "self_made": True,
+                           "label": "天使", "bonus": False})
+    (out / "plan.json").write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
+    r = run("confirm", out / "plan.json", *CONFIRM_TOPICS, "--user-said", USER_REPLY)
+    assert r.returncode == 0, r.stderr
+    r = run("japanese", out / "plan.json", "--user-said", "没有日文原版。")
+    assert r.returncode == 0, r.stderr
+    r = run("template-title", out / "plan.json", "--value", "custom",
+            "--user-said", "副封面采用模板样式，只替换成这本书的文字。")
+    assert r.returncode == 0, r.stderr
+
+    deliver_dir = RUN / "delivered-loose"
+    r = run("name", out / "plan.json", "--dir", deliver_dir)
+    assert r.returncode == 0, r.stderr
+    r = run("name", out / "plan.json", "--user-said", USER_REPLY)
+    assert r.returncode == 0, r.stderr
+    plan = json.loads((out / "plan.json").read_text(encoding="utf-8"))
+    final_epub = deliver_dir / ("[作者乙] 散件测试书 12 [自制] [繁] (台版~天使)" + SUFFIX)
+    assert Path(plan["output"]) == final_epub.resolve()
+    r = run("build", out / "plan.json", "--subset-fonts")
+    assert r.returncode == 0 and "BUILD OK" in r.stdout
+    report = json.loads((out / "build-report.json").read_text(encoding="utf-8"))
+    assert report["unused_images"] == ["unused.jpg"], report["unused_images"]
+    r = run("verify", out / "plan.json")
+    assert r.returncode == 0 and "VERIFY: PASS" in r.stdout
+
+    with zipfile.ZipFile(final_epub) as z:
+        names = z.namelist()
+        assert "OEBPS/Text/illus1.xhtml" in names and "OEBPS/Text/illus2.xhtml" not in names
+        assert z.read("OEBPS/Images/cover.jpg") == PSEUDO_JPEG + b"-cover"
+        assert z.read("OEBPS/Images/co1.jpg") == PSEUDO_JPEG + b"-co1"
+        assert z.read("OEBPS/Images/001.jpg") == PSEUDO_JPEG + b"-inline1"
+        assert "OEBPS/Images/unused.jpg" not in names
+        assert z.read("OEBPS/Images/note.png") == (ROOT / "assets" / "Images" / "note.png").read_bytes()
+        sec = z.read("OEBPS/Text/Section000.xhtml").decode("utf-8")
+        assert '<p class="biaoti2">一个小节</p>' in sec
+        assert '<div class="illus duokan-image-single"><img alt="001" src="../Images/001.jpg"/></div>' in sec
+        from io import BytesIO
+        from fontTools.ttLib import TTFont
+        with TTFont(BytesIO(z.read("OEBPS/Fonts/illus1.ttf"))) as embedded:
+            cmap = set(embedded.getBestCmap())
+            assert all(ord(c) in cmap for c in "第一章继续后记")
+            assert ord("散") not in cmap  # title uses a different style slot, not illus1
+            assert len(z.read("OEBPS/Fonts/illus1.ttf")) < (src / "fonts" / "illus1.ttf").stat().st_size
+        assert "后记里的文字" not in sec and "后记" in z.read("OEBPS/Text/Postscript.xhtml").decode("utf-8")
+
+        # omit 第一章：后续 Section 编号前移，verify 仍能找到对应 blocks
+        plan2 = json.loads((out / "plan.json").read_text(encoding="utf-8"))
+        plan2["sections"][0]["omit"] = True
+        p2 = out / "plan-omit.json"
+        p2.write_text(json.dumps(plan2, ensure_ascii=False, indent=2), encoding="utf-8")
+    omitted_dir = RUN / "delivered-loose-omit"
+    r = run("name", p2, "--dir", omitted_dir)
+    assert r.returncode == 0, r.stderr
+    plan2 = json.loads(p2.read_text(encoding="utf-8"))
+    assert plan2["output_confirmed"] is False  # 换了路径，旧确认作废，必须重新确认
+    r = run("name", p2, "--user-said", USER_REPLY)
+    assert r.returncode == 0, r.stderr
+    plan2 = json.loads(p2.read_text(encoding="utf-8"))
+    omitted_epub = Path(plan2["output"])
+    r = run("build", p2)
+    assert r.returncode == 0
+    with zipfile.ZipFile(omitted_epub) as z:
+        assert "OEBPS/Text/Section001.xhtml" not in z.namelist()
+        assert "第二章 继续" in z.read("OEBPS/Text/Section000.xhtml").decode("utf-8")
+    r = run("verify", p2)
+    assert r.returncode == 0 and "VERIFY: PASS" in r.stdout
+    print("LOOSE MODE TEST: PASS")
+
+
+def test_japanese_style_mode():
+    print("\n=== Japanese comparison, confirmed style edits, extra font slots ===")
+    jp = RUN / "synthetic-japanese.epub"
+    make_source_epub(jp)
+    with zipfile.ZipFile(jp) as z:
+        ncx = z.read("OEBPS/toc.ncx").decode("utf-8")
+    for old, new in (("第一章 开始", "第一章 始まり"), ("第二章 继续", "第二章 続き"), ("后记", "あとがき")):
+        ncx = ncx.replace(old, new)
+    rewrite_zip_members(jp, {
+        "OEBPS/toc.ncx": ncx.encode("utf-8"),
+        "OEBPS/Text/zwji.xhtml": doc(
+            '<div><h1>内容紹介</h1><p><b>前付の太字</b><br/>前付<br/>'
+            '<sup>注</sup><span class="upper">NO</span></p></div>').encode("utf-8"),
+        "OEBPS/Text/ch1.xhtml": doc(
+            '<div><h1>第一章 始まり</h1>'
+            '<p>一行目<br/>二行目<br/><b>強調</b>と<sup>上付</sup>と'
+             '<span class="upper">abc</span>。</p>'
+             '<p>普通の文。</p>'
+             '<p><br /></p>'
+             '<p><img src="../Images/inline2.jpg" alt=""/></p>'
+             '<p><span class="tcy">縦中横</span>。</p></div>').encode("utf-8"),
+        "OEBPS/Text/ch2.xhtml": doc(
+            '<div><h1>第二章 続き</h1><p>本文<strong>太字</strong>です。</p>'
+            '<p><ruby>漢字<rt>かんじ</rt></ruby>と'
+            '<span style="text-transform: uppercase">xyz</span>。</p></div>').encode("utf-8"),
+        "OEBPS/Text/ch3.xhtml": doc(
+            '<div><h1>あとがき</h1><p><b>後記の太字</b><br/>後書きや<br/>'
+            '<sup>注</sup><span class="upper">NO</span></p></div>').encode("utf-8"),
+    })
+
+    out = RUN / "japanese-style"
+    src = RUN / "synthetic-style-source.epub"
+    make_source_epub(src)
+    rewrite_zip_members(src, {
+        "OEBPS/Text/ch1.xhtml": doc(
+            '<div><h1>第一章 开始</h1>'
+            '<p>甲乙丙丁戊己庚辛。</p>'
+            '<p>Abc def GHI。</p>'
+            '<p>带注的段落<a epub:type="noteref" href="#fn1">[1]</a>保留原注。</p>'
+            '<aside epub:type="footnote" id="fn1"><p>原注。</p></aside>'
+            '</div>').encode("utf-8"),
+    })
+    r = run("inspect-epub", src, "--out", out)
+    assert r.returncode == 0
+    plan_path = out / "plan.json"
+    plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    assert plan["confirmations"]["japanese"] is None
+
+    # 没回答“有没有日文原档”时既不能检查也不能记录样式。
+    r = run("inspect-japanese", plan_path)
+    assert r.returncode != 0 and "japanese" in r.stderr.lower()
+    r = run("japanese", plan_path, "--path", str(RUN / "not-there.epub"),
+            "--user-said", "有日文原档，路径是这一册。")
+    assert r.returncode != 0 and not (out / "japanese-signals.json").exists()
+    assert json.loads(plan_path.read_text(encoding="utf-8")).get("japanese") is None
+
+    # 用户确实给了另一份日文原档：只扫描正文，前后附属内容里的样式不算。
+    r = run("japanese", plan_path, "--path", jp, "--user-said", "有日文原档，就是这份。")
+    assert r.returncode == 0, r.stderr
+    plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    assert plan["japanese"]["decision"] == "yes"
+    assert plan["japanese"]["source"] == str(jp.resolve())
+    r = run("inspect-japanese", plan_path)
+    assert r.returncode == 0 and "JAPANESE INSPECT OK" in r.stdout, r.stderr
+    assert "linebreak=2, bold=2, superscript=1, uppercase=2" in r.stdout
+    assert "body groups: 2; body pages: 3" in r.stdout
+    signals = json.loads((out / "japanese-signals.json").read_text(encoding="utf-8"))
+    counts = {}
+    for s in signals["signals"]:
+        counts[s["type"]] = counts.get(s["type"], 0) + 1
+    assert counts == {"linebreak": 2, "bold": 2, "superscript": 1, "uppercase": 2}, counts
+    assert [s["label"] for s in signals["body_sections"]] == ["第一章 始まり", "第二章 続き"]
+    assert {s["page"] for s in signals["signals"]} == {"OEBPS/Text/ch1.xhtml", "OEBPS/Text/ch2.xhtml"}
+    assert all("後記の太字" not in s.get("context", "") for s in signals["signals"])
+    assert all("前付の太字" not in s.get("context", "") for s in signals["signals"])
+    br = [s for s in signals["signals"] if s["type"] == "linebreak"][0]
+    assert br["before"] == "一行目" and br["after"].startswith("二行目強調") and br["block"] == 1, br
+    assert signals["unsupported_counts"]["tcy"] == 1 and signals["unsupported_counts"]["ruby"] == 1
+    assert signals["unsupported_counts"]["blank_paragraphs"] == 1
+    report = (out / "japanese-report.md").read_text(encoding="utf-8")
+    assert "仅作对照参考" in report and "一行目" in report and "太字" in report
+    assert "独立空段落 1 个" in report
+    assert "後記の太字" not in report and "前付の太字" not in report
+
+    # 准备其他确认项（夹具）；真正的改动只能从已有正文段落里逐项提议。
+    r = run("confirm", plan_path, *CONFIRM_TOPICS, "--user-said", USER_REPLY)
+    assert r.returncode == 0, r.stderr
+    plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    plan["illustrations"] = []
+    plan["dividers"] = []
+    plan["items"] = []
+    plan["extra_images"] = [{"source": x["source"], "keep": False}
+                            for x in (plan.get("extra_images") or [])]
+    plan["naming"].update({"author": "作者甲", "title": "版式试验", "volume": "03",
+                           "edition": "日翻", "script": "简", "self_made": False,
+                           "label": "", "bonus": False})
+    fonts = out / "fonts"
+    fonts.mkdir(exist_ok=True)
+    plan["fonts_dir"] = str(fonts)
+    make_tiny_ttf(fonts / "title1.ttf", "版式试验")
+    make_tiny_ttf(fonts / "title2.ttf", "跋")
+    make_tiny_ttf(fonts / "title3.ttf", "作者甲")
+    make_tiny_ttf(fonts / "illus1.ttf", fixture_font_chars(jp))
+    make_tiny_ttf(fonts / "illus2.ttf", "题记")
+    (out / "title.xhtml").write_text(
+        doc('<div class="center illus1"><p class="tilh em26 title1">版式试验</p>'
+            '<p class="em16 title3">作者甲</p><p class="em16 title2">跋</p>'
+            '<p class="em16 illus2">题记</p></div>'),
+        encoding="utf-8")
+    plan["title_xhtml"] = "title.xhtml"
+    plan_path.write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
+    mod = load_restyle_module()
+    blocks = mod._style_target_blocks(plan, out, 0)
+    assert blocks[1]["text"] == "甲乙丙丁戊己庚辛。" and blocks[2]["text"] == "Abc def GHI。"
+    assert blocks[1]["html"] == "甲乙丙丁戊己庚辛。" and blocks[2]["html"] == "Abc def GHI。"
+
+    deliver_dir = RUN / "delivered-style"
+    r = run("name", plan_path, "--dir", deliver_dir)
+    assert r.returncode == 0, r.stderr
+    r = run("name", plan_path, "--user-said", "文件名和输出位置确认。")
+    assert r.returncode == 0, r.stderr
+    plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    final_epub = Path(plan["output"])
+
+    edits = [
+        {"section": 0, "block": 1, "type": "linebreak", "offset": 4,
+         "reason": "日文这一句在对应位置换行", "ja_ref": "J0001 linebreak"},
+        {"section": 0, "block": 1, "type": "bold", "start": 0, "end": 2,
+         "reason": "对应日文加粗词", "ja_ref": "J0003 bold：強調"},
+        {"section": 0, "block": 1, "type": "superscript", "start": 5, "end": 7,
+         "reason": "对应日文上标片段", "ja_ref": "J0004 superscript：上付"},
+        {"section": 0, "block": 2, "type": "uppercase", "start": 0, "end": 3,
+         "reason": "对应日文大写样式，不改原文大小写", "ja_ref": "J0006 uppercase：xyz"},
+    ]
+    edits_path = out / "style-edits.json"
+    edits_path.write_text(json.dumps(edits, ensure_ascii=False, indent=2), encoding="utf-8")
+    r = run("style-edits", plan_path, edits_path)
+    assert r.returncode == 0 and "4 pending; none applied yet" in r.stdout, r.stderr
+    assert "STOP: show every proposed" in r.stdout
+    plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    edits = plan["japanese"]["edits"]
+    assert [e["id"] for e in edits] == ["E001", "E002", "E003", "E004"]
+    assert all(e["status"] == "pending" for e in edits)
+    assert edits[0]["before"] == "甲乙丙丁" and edits[0]["after"] == "戊己庚辛。"
+    assert edits[1]["original"] == "甲乙" and edits[2]["original"] == "己庚"
+    assert edits[3]["original"] == "Abc"
+    r = run("template-title", plan_path, "--value", "custom",
+            "--user-said", "副封面采用模板样式，只替换成这本书的文字。")
+    assert r.returncode == 0, r.stderr
+
+    # 只提议还算不上用户同意；build 不得动笔。
+    r = run("build", plan_path)
+    assert r.returncode != 0 and "style edits not confirmed by the user" in r.stderr.lower(), r.stderr
+    assert "E001, E002, E003, E004" in r.stderr and not final_epub.exists()
+    # 重叠的提议被拒绝，且不覆盖已经展示给用户的原提议。
+    bad_edits = [{"section": 0, "block": 1, "type": "bold", "start": 1, "end": 4,
+                  "reason": "重叠测试", "ja_ref": "fixture"}]
+    bad_path = out / "style-edits-overlap.json"
+    bad_path.write_text(json.dumps(bad_edits, ensure_ascii=False), encoding="utf-8")
+    r = run("style-edits", plan_path, bad_path)
+    assert r.returncode != 0 and "overlap" in r.stderr.lower()
+    assert len(json.loads(plan_path.read_text(encoding="utf-8"))["japanese"]["edits"]) == 4
+
+    r = run("confirm-style", plan_path, "E001", "E002", "--decision", "approve",
+            "--user-said", "同意 E001 的换行和 E002 的加粗。")
+    assert r.returncode == 0 and "E001=approved, E002=approved" in r.stdout, r.stderr
+    r = run("build", plan_path)
+    assert r.returncode != 0 and "E003, E004" in r.stderr, r.stderr
+    assert not final_epub.exists()
+    # 伪造状态没有真实回复和指纹记录，也不能被当成用户同意。
+    forged = json.loads(plan_path.read_text(encoding="utf-8"))
+    forged["japanese"]["edits"][2]["status"] = "approved"
+    forged_path = out / "plan-forged-style.json"
+    forged_path.write_text(json.dumps(forged, ensure_ascii=False, indent=2), encoding="utf-8")
+    r = run("build", forged_path)
+    assert r.returncode != 0 and "stale or malformed" in r.stderr.lower(), r.stderr
+    assert not final_epub.exists()
+
+    r = run("confirm-style", plan_path, "E003", "--decision", "reject",
+            "--user-said", "E003 的上标不同意。")
+    assert r.returncode == 0 and "E003=rejected" in r.stdout, r.stderr
+    r = run("confirm-style", plan_path, "E004", "--decision", "approve",
+            "--user-said", "E004 的样式同意。")
+    assert r.returncode == 0 and "E004=approved" in r.stdout, r.stderr
+    plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    assert [e["status"] for e in plan["japanese"]["edits"]] == ["approved", "approved", "rejected", "approved"]
+    assert plan["japanese"]["edits"][2]["confirmation"]["decision"] == "reject"
+
+    r = run("build", plan_path, "--subset-fonts")
+    assert r.returncode == 0 and "BUILD OK" in r.stdout, r.stderr
+    report = json.loads((out / "build-report.json").read_text(encoding="utf-8"))
+    assert report["style_edits_applied"] == ["E001", "E002", "E004"], report
+    assert report["style_edits_rejected"] == ["E003"]
+    assert report["font_classes_added"] == [{"file": "illus2.ttf", "class": "illus2"},
+                                            {"file": "title3.ttf", "class": "title3"}], report
+    assert report["fonts"] == ["illus1.ttf", "illus2.ttf", "title1.ttf", "title2.ttf", "title3.ttf"]
+    assert report["fonts_missing"] == []
+    assert {x["file"] for x in report["font_subsetting"]["subsetted"]} == {
+        "illus1.ttf", "illus2.ttf", "title1.ttf", "title2.ttf", "title3.ttf"}, report["font_subsetting"]
+    assert report["font_subsetting"]["errors"] == [], report["font_subsetting"]
+    by_font = report["font_subsetting"]["characters_by_font"]
+    assert by_font["title1.ttf"] == len("版式试验"), by_font
+    assert by_font["title2.ttf"] == len("跋") and by_font["title3.ttf"] == len("作者甲"), by_font
+    assert by_font["illus2.ttf"] == len("题记") and by_font["illus1.ttf"] > 0, by_font
+    r = run("verify", plan_path)
+    assert r.returncode == 0 and "VERIFY: PASS" in r.stdout, r.stderr
+
+    with zipfile.ZipFile(final_epub) as z:
+        sec = z.read("OEBPS/Text/Section000.xhtml").decode("utf-8")
+        assert '<p><span class="bold">甲乙</span>丙丁<br/>戊己庚辛。</p>' in sec
+        assert '<p><span class="upper">Abc</span> def GHI。</p>' in sec
+        assert "己庚" in sec and "<sup>己庚</sup>" not in sec
+        root = ET.fromstring(sec.encode("utf-8"))
+        visible = "".join(root.itertext())
+        assert visible.count("甲乙丙丁戊己庚辛。") == 1, visible
+        assert visible.count("Abc def GHI。") == 1, visible
+        assert "带注的段落保留原注。" in visible, visible
+        css = z.read("OEBPS/Styles/style.css").decode("utf-8")
+        assert '@font-face{\n    font-family: "title3";\n    src: url(../Fonts/title3.ttf);\n}' in css
+        assert '.title3{\n    font-family: title3;\n}' in css
+        assert '@font-face{\n    font-family: "illus2";\n    src: url(../Fonts/illus2.ttf);\n}' in css
+        assert '.illus2{\n    font-family: illus2;\n}' in css
+        assert z.read("OEBPS/Fonts/title3.ttf") != (fonts / "title3.ttf").read_bytes()
+        assert '<p class="em16 title3">作者甲</p>' in z.read("OEBPS/Text/title.xhtml").decode("utf-8")
+    print("JAPANESE/STYLE MODE TEST: PASS")
+
+
+def make_template_clone_epub(path):
+    """A finished-volume stand-in with two CSS files, split-span TOC entries and a title shell."""
+    base = RUN / "template-clone-base.epub"
+    make_source_epub(base)
+    with zipfile.ZipFile(base) as z:
+        files = {n: z.read(n) for n in z.namelist()}
+        files["OEBPS/Text/title.xhtml"] = doc(
+        '<div class="title-shell"><p class="tilh old-title title1">测试之书</p>'
+        '<p class="tilh new-title title2">作者甲</p></div>').encode("utf-8")
+        files["OEBPS/Text/contents.xhtml"] = doc(
+            '<div class="bold illus1" style="margin: 0;">'
+            '<p class="contents"><b>Contents</b></p>'
+            '<p class="mulu"><a class="no-d keep-me" href="old1.xhtml" style="letter-spacing: 2px;">旧<span class="tco1">一</span>章</a></p>'
+            '<p class="mulu"><a class="no-d keep-me" href="old2.xhtml"><span class="tco3">旧二</span><br/></a></p>'
+            '</div>').encode("utf-8")
+        files["OEBPS/Styles/ref-a.css"] = b"/* TEMPLATE_A */ body { margin-left: 77px; } .tpl-only { color: #112233; }\n"
+        files["OEBPS/Styles/ref-b.css"] = b"/* TEMPLATE_B */ .tpl-only { font-style: italic; }\n"
+        opf = files["OEBPS/content.opf"].decode("utf-8")
+        additions = (
+            '<item id="tpl-title" href="Text/title.xhtml" media-type="application/xhtml+xml"/>'
+            '<item id="tpl-contents" href="Text/contents.xhtml" media-type="application/xhtml+xml"/>'
+            '<item id="tpl-css-a" href="Styles/ref-a.css" media-type="text/css"/>'
+            '<item id="tpl-css-b" href="Styles/ref-b.css" media-type="text/css"/>')
+        opf = opf.replace("</manifest>", additions + "</manifest>")
+        files["OEBPS/content.opf"] = opf.encode("utf-8")
+    with zipfile.ZipFile(path, "w") as z:
+        zi = zipfile.ZipInfo("mimetype")
+        zi.compress_type = zipfile.ZIP_STORED
+        z.writestr(zi, files.pop("mimetype"))
+        for name, data in files.items():
+            z.writestr(name, data)
+
+
+def test_template_clone_mode():
+    print("\n=== finished-volume template mode ===")
+    source_plan_dir = RUN / "epub"
+    assert (source_plan_dir / "plan.json").is_file(), "run test_epub_mode first"
+    out = RUN / "template-clone"
+    shutil.copytree(source_plan_dir, out)
+    plan_path = out / "plan.json"
+    template = RUN / "finished-volume-template.epub"
+    make_template_clone_epub(template)
+    r = run("use-template", plan_path, template)
+    assert r.returncode == 0, r.stderr
+    plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    # The copied plan's test fonts only covered the old title. Give this
+    # standalone fixture fonts that cover the cloned title text as well.
+    fonts = out / "fonts"
+    chars = fixture_font_chars(template)
+    for font in fonts.glob("*.ttf"):
+        make_tiny_ttf(font, chars)
+    plan["fonts_dir"] = str(fonts)
+    plan_path.write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
+    tc = plan["template_clone"]
+    assert tc["css_sources"] == ["OEBPS/Styles/ref-a.css", "OEBPS/Styles/ref-b.css"], tc
+    assert Path(tc["css_file"]).name == "template-style.css" and Path(tc["css_file"]).is_file()
+    assert tc["contents_xhtml"] and Path(tc["contents_xhtml"]).is_file()
+    assert tc["title_source"] == "OEBPS/Text/title.xhtml"
+    assert Path(plan["title_xhtml"]).name == "template-title-title.xhtml"
+    # use-template must not put the imported template CSS into per-book extra_css.
+    assert str(plan.get("extra_css") or "") != str(tc["css_file"])
+    r = run("template-title", plan_path, "--value", "template",
+            "--user-said", "副封面沿用成品卷的结构和 CSS，只换新卷文字。")
+    assert r.returncode == 0, r.stderr
+    r = run("template-font", plan_path, "--value", "user-provided",
+            "--user-said", "字体我会自己补。")
+    assert r.returncode == 0, r.stderr
+    r = run("build", plan_path)
+    assert r.returncode == 0 and "BUILD OK" in r.stdout, r.stderr
+    r = run("verify", plan_path)
+    assert r.returncode == 0 and "VERIFY: PASS" in r.stdout, r.stderr
+    built = Path(json.loads(plan_path.read_text(encoding="utf-8"))["output"])
+    proof = json.loads((out / "verify-report.json").read_text(encoding="utf-8"))
+    assert proof["status"] == "PASS" and proof["output"] == str(built), proof
+    assert len(proof["sha256"]) == 64 and proof["size"] == built.stat().st_size
+    assert (out / ".epub-maker-workdir.json").is_file()
+    with zipfile.ZipFile(built) as z:
+        contents = z.read("OEBPS/Text/contents.xhtml").decode("utf-8")
+        assert 'class="mulu"' in contents and 'class="no-d keep-me"' in contents
+        assert 'style="letter-spacing: 2px;"' in contents
+        assert '<span class="tco1">一</span>' in contents
+        assert 'class="tco3"' in contents and '<br/>' in contents
+        assert 'old1.xhtml' not in contents and 'old2.xhtml' not in contents
+        assert 'href="Section000.xhtml"' in contents and 'href="Postscript.xhtml"' in contents
+        assert '第<span class="tco1">一</span>章 开始' in contents
+        assert '<span class="tco3">第二章 继续</span>' in contents
+        assert '<span class="tco3">后记</span>' in contents
+        assert 'href="Divider001.xhtml"' in contents
+        css = z.read("OEBPS/Styles/style.css").decode("utf-8")
+        ia, ib = css.index("/* TEMPLATE_A */"), css.index("/* TEMPLATE_B */")
+        assert ia < ib, (ia, ib)
+        assert "/* ==== skill template style.css" not in css
+        assert "body { margin-left: 77px; }" in css
+        assert ".tpl-only { color: #112233; }" in css
+        assert ".tpl-only { font-style: italic; }" in css
+        assert "text-indent: 2em" not in css, "bundled style.css must not be appended to a template book"
+
+    # Cleanup needs an explicit reply, a PASS record matching the current
+    # output bytes, and a marked work directory; otherwise it refuses.
+    r = run("cleanup", plan_path, "--dry-run")
+    assert r.returncode == 0 and "CLEANUP DRY RUN" in r.stdout and out.exists(), r.stderr
+    r = run("cleanup", plan_path)
+    assert r.returncode != 0 and "actual reply" in r.stderr.lower() and out.exists()
+    original = built.read_bytes()
+    built.write_bytes(original + b"x")
+    r = run("cleanup", plan_path, "--user-said", USER_REPLY)
+    assert r.returncode != 0 and "differs from the verified file" in r.stderr and out.exists()
+    built.write_bytes(original)
+    unrelated = RUN / "not-a-workdir"
+    unrelated.mkdir()
+    r = run("cleanup", unrelated / "plan.json", "--dry-run")
+    assert r.returncode != 0 and "refusing cleanup" in r.stderr.lower()
+    r = run("cleanup", plan_path, "--user-said", USER_REPLY)
+    assert r.returncode == 0 and "CLEANED:" in r.stdout, r.stderr
+    assert not out.exists() and built.exists(), "cleanup must remove only the work directory"
+    print("TEMPLATE CLONE MODE TEST: PASS")
+
+
+def test_illustrated_contents_lead():
+    print("\n=== illustrated contents lead ===")
+    out = RUN / "epub-illustrated-lead"
+    src = RUN / "synthetic-illustrated-lead.epub"
+    make_source_epub(src)
+    r = run("inspect-epub", src, "--out", out)
+    assert r.returncode == 0, r.stderr
+    plan = json.loads((out / "plan.json").read_text(encoding="utf-8"))
+    plan["cover"] = "OEBPS/Images/cover.jpg"
+    # A standard illustration keeps illus1.xhtml. The special final lead keeps
+    # its original coN bytes but uses a custom page name and directs 目录 to it.
+    plan["illustrations"] = [
+        "OEBPS/Images/color1.jpg",
+        {"source": "OEBPS/Images/color2.jpg", "contents_nav": True},
+    ]
+    plan["dividers"] = []
+    plan["items"] = []
+    for x in plan.get("extra_images", []):
+        x["keep"] = False
+    plan["naming"].update({"author": "作者甲", "title": "测试之书", "volume": "01",
+                           "edition": "台版", "script": "繁", "self_made": False,
+                           "label": "", "bonus": False})
+    fonts = out / "fonts"
+    fonts.mkdir(exist_ok=True)
+    make_tiny_ttf(fonts / "illus1.ttf", fixture_font_chars(src))
+    make_tiny_ttf(fonts / "title1.ttf", "测试之书")
+    make_tiny_ttf(fonts / "title2.ttf", "作者甲")
+    (out / "title.xhtml").write_text(
+        doc('<div class="center illus1"><p class="tilh em26 title1">测试之书</p>'
+            '<p class="em16 title2">作者甲</p></div>'), encoding="utf-8")
+    plan["title_xhtml"] = "title.xhtml"
+    plan_path = out / "plan.json"
+    plan_path.write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
+    r = run("confirm", plan_path, *CONFIRM_TOPICS, "--user-said", USER_REPLY)
+    assert r.returncode == 0, r.stderr
+    r = run("japanese", plan_path, "--user-said", "没有日文原档。")
+    assert r.returncode == 0, r.stderr
+    r = run("template-title", plan_path, "--value", "custom",
+            "--user-said", "副封面采用模板样式，只替换成这本书的文字。")
+    assert r.returncode == 0, r.stderr
+    deliver_dir = RUN / "delivered-illus-lead"
+    r = run("name", plan_path, "--dir", deliver_dir)
+    assert r.returncode == 0, r.stderr
+    r = run("name", plan_path, "--user-said", USER_REPLY)
+    assert r.returncode == 0, r.stderr
+    r = run("build", plan_path)
+    assert r.returncode == 0 and "BUILD OK" in r.stdout, r.stderr
+    plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    report = json.loads((out / "build-report.json").read_text(encoding="utf-8"))
+    pages = report["pages"]
+    assert pages.index("illus1.xhtml") + 1 == pages.index("contents-illus.xhtml")
+    assert pages.index("contents-illus.xhtml") + 1 == pages.index("contents.xhtml")
+    assert report["contents_illustration"] == "contents-illus.xhtml"
+    r = run("verify", plan_path)
+    assert r.returncode == 0 and "VERIFY: PASS" in r.stdout, r.stderr
+    with zipfile.ZipFile(plan["output"]) as z:
+        names = z.namelist()
+        assert "OEBPS/Text/contents-illus.xhtml" in names
+        assert "OEBPS/Text/illus2.xhtml" not in names
+        assert z.read("OEBPS/Images/co2.jpg") == PSEUDO_JPEG + b"-color2"
+        page = z.read("OEBPS/Text/contents-illus.xhtml").decode("utf-8")
+        assert 'src="../Images/co2.jpg"' in page and "contents-illus" not in page.split("<body", 1)[1].split("<img", 1)[0]
+        opf = z.read("OEBPS/content.opf").decode("utf-8")
+        assert '<reference type="toc" title="目录" href="Text/contents-illus.xhtml"/>' in opf
+        ncx = z.read("OEBPS/toc.ncx").decode("utf-8")
+        assert '<text>目录</text>\n      </navLabel>\n      <content src="Text/contents-illus.xhtml"/>' in ncx
+        assert 'idref="' in opf
+        assert 'properties="duokan-page-fitwindow"' in opf
+    print("ILLUSTRATED CONTENTS LEAD TEST: PASS")
+
+
+if __name__ == "__main__":
+    check_name_patterns()
+    test_epub_mode()
+    test_illustrated_contents_lead()
+    test_loose_mode()
+    test_japanese_style_mode()
+    test_template_clone_mode()
+    print("\nALL SMOKE TESTS PASSED (artifacts in %s)" % RUN)
