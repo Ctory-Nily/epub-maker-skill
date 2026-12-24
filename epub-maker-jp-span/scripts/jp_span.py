@@ -13,12 +13,20 @@ import json
 import re
 import sys
 import zipfile
+import datetime as _dt
 from dataclasses import dataclass
 from pathlib import Path
 
 KANA_RE = re.compile(r"[\u3040-\u30ff\u31f0-\u31ff\uff65-\uff9f]")
 HAN_RE = re.compile(r"^[\u3400-\u4dbf\u4e00-\u9fff]+$")
 ALLOWED = re.compile(r"(?:^|/)Text/(?:Section\d+|Postscript)\.xhtml$")
+ALLOWED_JAPANESE = ALLOWED
+DATA_ROOT_NAME = "_epub-maker-data"
+
+def default_workdir(hint=""):
+    slug = re.sub(r'[\\/:*?"<>|\s]+', "_", str(hint or "task")).strip("._")[:48] or "task"
+    stamp = _dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+    return Path.cwd() / DATA_ROOT_NAME / "jp-span" / (stamp + "-" + slug)
 CLASS_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*$")
 TOKEN_RE = re.compile(r"<!--.*?-->|<!\[CDATA\[.*?\]\]>|<\?.*?\?>|<![^>]*>|</?[^>]+>", re.S)
 TERMINATORS = set("。！？!?\n")
@@ -253,7 +261,7 @@ def render_review(proposal):
 def scan(args):
     cls = check_class(args.cls)
     src = Path(args.epub).resolve()
-    wd = Path(args.work).resolve()
+    wd = Path(args.work or default_workdir(src.stem)).resolve()
     wd.mkdir(parents=True, exist_ok=True)
     infos, data, docs = read_epub(src)
     documents = []
@@ -431,7 +439,7 @@ def make_parser():
     sub = p.add_subparsers(dest="command", required=True)
     s = sub.add_parser("scan")
     s.add_argument("epub")
-    s.add_argument("--work", required=True)
+    s.add_argument("--work", default=None, help="work directory (default: <cwd>/_epub-maker-data/jp-span/<task>)")
     s.add_argument("--class", dest="cls", required=True)
     s.set_defaults(func=scan)
     a = sub.add_parser("approve")

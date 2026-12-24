@@ -1,7 +1,7 @@
 """Command-line parser and dispatch."""
 from __future__ import annotations
 
-from .common import OPTIONAL_CONFIRMATION_TOPICS, Path, PlanError, USER_CONFIRMATION_TOPICS, argparse, sys
+from .common import OPTIONAL_CONFIRMATION_TOPICS, Path, PlanError, USER_CONFIRMATION_TOPICS, argparse, default_workdir, sys
 from .confirm import record_user_confirmations, set_output_name
 from .japanese import configure_japanese, confirm_style_edits, inspect_japanese, propose_style_edits
 from .inspect import inspect_epub, inspect_loose
@@ -22,7 +22,7 @@ def main(argv=None):
 
     p = sub.add_parser("inspect-epub", help="inspect a Chinese source EPUB -> plan.json + report.md")
     p.add_argument("source")
-    p.add_argument("--out", required=True, help="working directory for plan.json / report.md / images")
+    p.add_argument("--out", default=None, help="working directory (default: <cwd>/_epub-maker-data/epub/<task>)")
 
     p = sub.add_parser("inspect-loose", help="inspect loose title/author/txt/images -> plan.json")
     p.add_argument("--title", required=True)
@@ -31,7 +31,7 @@ def main(argv=None):
     p.add_argument("--images", default="")
     p.add_argument("--fonts", default="")
     p.add_argument("--summary", default=None, help="optional summary text (otherwise blank skeleton)")
-    p.add_argument("--out", required=True)
+    p.add_argument("--out", default=None, help="working directory (default: <cwd>/_epub-maker-data/epub/<task>)")
 
     p = sub.add_parser("confirm", help="record the user's actual reply for the topics it covers")
     p.add_argument("plan")
@@ -84,6 +84,7 @@ def main(argv=None):
 
     args = ap.parse_args(argv)
     if args.cmd == "inspect-epub":
+        args.out = args.out or str(default_workdir("epub", Path(args.source).stem))
         inspect_epub(args.source, args.out)
         print("INSPECT OK. STOP BEFORE EDITING: read %s and open the picture previews, then ask the user "
               "to confirm pages/images/extras/naming, and ask whether the user has a Japanese original "
@@ -91,6 +92,7 @@ def main(argv=None):
               "Do NOT edit plan.json, run name --user-said, or build "
               "until the user replies." % (Path(args.out) / "report.md"))
     elif args.cmd == "inspect-loose":
+        args.out = args.out or str(default_workdir("epub", args.title))
         inspect_loose(args.title, args.author, args.text, args.images, args.fonts, args.out, summary=args.summary)
         print("INSPECT OK. STOP BEFORE EDITING: read %s and inspect the candidates, then ask the user "
               "to confirm pages/images/extras/naming, and ask whether the user has a Japanese original "

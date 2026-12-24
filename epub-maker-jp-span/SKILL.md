@@ -51,3 +51,8 @@ description: Use when 用户要把已有 EPUB 正文（Section*.xhtml）和后�
 - `scripts/jp_span.py`：扫描建议、确认、插入、逐字节验证。
 - `references/examples.md`：用户确认的例子与不明情况处理。
 - `tests/test_jp_span.py`：逐字回归测试（`python tests/test_jp_span.py`）。
+
+## 临时文件与浏览器（v14）
+
+- 所有临时文件放当前工作区的 `_epub-maker-data\`（本技能默认 `_epub-maker-data\jp-span\...`）；若由调用者指定目录，也优先该目录下的子目录。
+- 不随便安装、打开或调用用户的浏览器、应用商店或无关程序。需要浏览器时仅可使用已安装的 `dsh-ego-browser`；没有该工具或需要别的工具时先告知用户并等同意，不关闭、不改动用户的标签页或登录状态。

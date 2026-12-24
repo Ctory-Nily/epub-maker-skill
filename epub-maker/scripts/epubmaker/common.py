@@ -251,6 +251,11 @@ def is_separator_block(block):
     cls = block.get("orig_class") or ""
     if re.search(r"(?i)(asterisk|separator|divider|ornament|dinkus|scene[-_ ]?break)", cls):
         return True
+    # v14: an indented paragraph that happens to consist only of dash/ellipsis
+    # marks is an ordinary narrative line (for example "　　──……"), not a
+    # scene divider. Keep the explicit-class path above for real dividers.
+    if str(block.get("text") or "").startswith((" ", "\u3000", "\t")):
+        return False
     text = re.sub(r"\s+", "", block.get("text", ""))
     if not text:
         return False
@@ -382,6 +387,14 @@ def resolve_against(path, base):
 SKILL_DIR = Path(__file__).resolve().parent.parent.parent
 
 ASSETS = SKILL_DIR / "assets"
+
+DATA_ROOT_NAME = "_epub-maker-data"
+
+def default_workdir(kind, hint=""):
+    """Default work directory under the current conversation workspace."""
+    slug = re.sub(r'[\\/:*?"<>|\s]+', "_", str(hint or "task")).strip("._")[:48] or "task"
+    stamp = _dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+    return Path.cwd() / DATA_ROOT_NAME / kind / (stamp + "-" + slug)
 
 XHTML_LANG = "zh-CN"
 
