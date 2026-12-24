@@ -491,7 +491,7 @@ def test_epub_mode():
         assert "OEBPS/Text/Section001.xhtml" in names and "OEBPS/Text/Section002.xhtml" not in names
         assert "OEBPS/Text/Ebook.xhtml" not in names
         assert z.read("OEBPS/Images/note.png") == (ROOT / "assets" / "Images" / "note.png").read_bytes()
-        assert report["pages"].index("Divider002.xhtml") == report["pages"].index("Section001.xhtml") - 1
+        assert report["pages"].index("Divider001.xhtml") == report["pages"].index("Section001.xhtml") - 1
         css = z.read("OEBPS/Styles/style.css")
         css_text = css.decode("utf-8")
         # v10: the bundled stylesheet is still the source for non-template
@@ -546,10 +546,10 @@ def test_epub_mode():
         assert 'href="#note1" id="note_ref1"' in sec2 and "note_ref2" not in sec2
         assert sec2.rstrip().endswith('</div>\n</body>\n</html>')
         assert '<p><br /></p>' not in sec2.split('../Images/002.jpg')[1].split('</div>')[1]
-        divider = z.read("OEBPS/Text/Divider002.xhtml").decode("utf-8")
+        divider = z.read("OEBPS/Text/Divider001.xhtml").decode("utf-8")
         assert 'src="../Images/divider01.jpg"' in divider
         contents = z.read("OEBPS/Text/contents.xhtml").decode("utf-8")
-        assert 'href="Divider002.xhtml"' in contents and "第二章 继续" in contents
+        assert 'href="Divider001.xhtml"' in contents and "第二章 继续" in contents
         post = z.read("OEBPS/Text/Postscript.xhtml").decode("utf-8")
         assert '<h4 class="illus1">后记</h4>' in post and "后记里的句子。" in post
         assert '<p>1931年12月31日　傍晚。</p>' in post
@@ -581,7 +581,7 @@ def test_epub_mode():
         ncx = z.read("OEBPS/toc.ncx").decode("utf-8")
         assert "第一章 开始" in ncx and "后记" in ncx and "Section000.xhtml" in ncx
         assert "<docTitle>\n    <text>测试之书 03</text>\n  </docTitle>" in ncx
-        assert 'src="Text/Divider002.xhtml"' in ncx
+        assert 'src="Text/Divider001.xhtml"' in ncx
         assert 'src="Text/Section001.xhtml"' not in ncx
         opf = z.read("OEBPS/content.opf").decode("utf-8")
         assert "<dc:title>测试之书 03</dc:title>" in opf
@@ -1041,7 +1041,7 @@ def test_template_clone_mode():
         assert '第<span class="tco1">一</span>章 开始' in contents
         assert '<span class="tco3">第二章 继续</span>' in contents
         assert '<span class="tco3">后记</span>' in contents
-        assert 'href="Divider002.xhtml"' in contents
+        assert 'href="Divider001.xhtml"' in contents
         css = z.read("OEBPS/Styles/style.css").decode("utf-8")
         ia, ib = css.index("/* TEMPLATE_A */"), css.index("/* TEMPLATE_B */")
         assert ia < ib, (ia, ib)

@@ -23,13 +23,13 @@ Styles/style.css             ← 有成品模板时只用模板多 CSS 合并结
   Text/illus1.xhtml …           ← 彩插，一页一张
 Text/contents.xhtml          ← 目录页（Contents + 章节链接）
 Text/contents-illus.xhtml    ← 可选的目录图（确认目录是图片时；目录入口先到这里再进入文字目录）
-  Text/Divider001.xhtml …       ← 用户确认的章节隔页，独立成页，不并入正文或目录
+  Text/Divider000.xhtml …       ← 用户确认的章节隔页（从 Divider000 起），独立成页，不并入正文或目录
   Text/Section000.xhtml …       ← 正文；文件名从 000 起
   Text/Postscript.xhtml        ← 后记
   Text/Ebook.xhtml             ← 特典（可选）
 ```
 
-- 书脊顺序：cover → title → message → summary → illus1…N → contents → 正文区（按 `dividers[].before_section` 在对应 Section 前插入独立的 Divider001…，然后是 Section000…）→ Postscript → Ebook（后两者存在时）。隔页绝不能合并进正文。
+- 书脊顺序：cover → title → message → summary → illus1…N → contents → 正文区（按 `dividers[].before_section` 在对应 Section 前插入独立且同号的 Divider000…，然后是 Section000…）→ Postscript → Ebook（后两者存在时）。隔页绝不能合并进正文。
 - **除固定的模板 `note.png` 外，只打包成品页面实际引用到的图片。** 封面、彩页、章节隔页、正文插图、`title.xhtml` 引用的 `../Images/...` 才计入；源书里没被用到的图、`items` 里没被页面引用的图、散件目录里没有被引用的图都不会写进成品。它们列在 `<work>/build-report.json` 的 `unused_images`（终端也会打印 `UNUSED IMAGES`），交付时必须告诉用户哪些图片没用上；`packaged_images` 是实际打包清单。`OEBPS/Images/note.png` 是例外：**每本书都必带**，由 skill 原样复制模板的 `note.png`，保持文件名和字节不变，不替换、不删除。不要为了“都用上”而往正文里硬塞图片。
 - 目录列出所有实际生成的正文 Section 与 Postscript/Ebook；`contents.xhtml` 列出正文 Section 与后记（与参考成品一致，不列特典）。`dividers[].starts_chapter: true` 的隔页是某一章的开头：该章的 `toc.ncx` navPoint 和 `contents.xhtml` 条目链接到 `DividerNNN.xhtml`（标题仍用对应 Section 的标题）；未标 `starts_chapter` 的隔页不进 toc.ncx/目录页，仍单独成页。若用户确认原书目录是一张图，把该图作为 `illustrations` 的一项并加 `"contents_nav": true`：生成独立页 `contents-illus.xhtml`，`toc.ncx` 的「目录」先指向它，页内的目录链接再进入文字 `contents.xhtml`。没有简介时必须提醒用户目录可能是图片，但不得把普通彩页或简介空白当成目录图确认。
 - `title`、`message`、`summary`、`Section*`、`Postscript`、`Ebook` 可用 `"omit"`（或散件里的对应设置）去掉；cover、illus 为空的处理见 `references/plan-schema.md`。
@@ -145,5 +145,5 @@ Text/contents-illus.xhtml    ← 可选的目录图（确认目录是图片时�
 - 副封面 title 上的卷号不补零（如 `3`）；`dc:title`、NCX `docTitle/text` 与目录条目显示名是 `大标题 序号 小标题`（罗马序号原样）；无小标题时为 `大标题 序号`，文件名/OPF/NCX/目录的数字序号至少两位，但 title 不补零。
 - 自制文件名统一为 `[作者] 大标题 序号 小标题 [自制] [简/繁] (台版/日翻) -DSH制作.epub`，不再拼 `~label`。
 - `dc:publisher` 必须问用户；模板有出版社时先问是否沿用。`dc:language` 繁为 `zh-TW`、简为 `zh-CN`。
-- `DividerNNN.xhtml` 的编号应等于紧随其后的 `SectionNNN` 的数字；末尾隔页无后继编号，须向用户确认命名。
+- `DividerNNN.xhtml` 从 `Divider000.xhtml` 起，编号应等于紧随其后的 `SectionNNN` 的数字（`before_section` 0→000，1→001）；末尾隔页无后继编号，须向用户确认命名。
 - 自动补标题先检查本节开头是否已有同文字段落，有则只改成唯一的 `p.pius1`，不插第二份。正文段首按 v13 只去最多两个 `　`，句中/句尾 `　` 保留。

@@ -178,7 +178,7 @@ python scripts/epub_restyle.py verify "<work>/plan.json"
 1. 向用户确认作者、大标题、数字/罗马序号、小标题（若有）、简/繁、台版/日翻、是否自制、是否追加特典。
 2. 文件名为 `[作者] 大标题 序号 小标题 [自制] [简/繁] (台版/日翻) -DSH制作.epub`；无小标题时省掉小标题；仅 `bonus: true` 追加 `[追加特典]`；不再拼 `~label`。数字序号在文件名/OPF/NCX/目录至少两位，title 副封面上的卷号不补零，罗马序号原样。
 3. `publisher` 必问：有模板时先告知模板中的出版社并问是否沿用，回复后运行 `confirm "<work>/plan.json" publisher --user-said "<用户原话>"`。
-4. 隔页编号跟随下面的 Section：第 0 个 Section 前为 `Divider001.xhtml`；文末隔页无后继编号，先问命名再运行 `confirm "<work>/plan.json" trailing_divider_naming --user-said "<用户原话>"`。
+4. 隔页编号从 000 开始并跟随下面的 Section：第 0 个 Section 前为 `Divider000.xhtml`，第 1 个前为 `Divider001.xhtml`；文末隔页无后继编号，先问命名再运行 `confirm "<work>/plan.json" trailing_divider_naming --user-said "<用户原话>"`。
 5. 正文与后记的 `<p>` 开头按 v13 只去最多两个 `　`，更多缩进、段首半角空格、句中/句尾 `　` 保留；自动小标题先查本节开头是否已有同文字段落，有则只替换该段为唯一 `p.pius1`。
 
 ## 配套 Skill：简繁转换

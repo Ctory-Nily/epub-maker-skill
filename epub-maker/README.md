@@ -12,7 +12,7 @@
 
 - **小标题去重**：用户确认 `heading_fallback` 后，先看本节开头几段；若已有一段文字与标题完全相同，把该段改成唯一的 `p.pius1`，不再生成第二个标题。
 - **段首空白（v13）**：正文/后记只去掉 `<p>` 开头最多两个 `　`；更多缩进、段首半角空格、句中与句尾的 `　` 保留。
-- **隔页编号跟随后面的 Section**：第 0 个 Section 前叫 `Divider001.xhtml`，否则叫 `DividerNNN.xhtml` 且 NNN = 后面 Section 的编号。文末隔页无后继编号，必须让用户确认命名并记录 `trailing_divider_naming`。
+- **隔页编号跟随后面的 Section**：第 0 个 Section 前叫 `Divider000.xhtml`，第 1 个前叫 `Divider001.xhtml`，即 `DividerNNN.xhtml` 的 NNN = 后面 Section 的编号（从 000 开始，不再加 1）。文末隔页无后继编号，必须让用户确认命名并记录 `trailing_divider_naming`。
 - **元数据**：`dc:publisher` 必须向用户确认（有模板时询问是否沿用模板）；`naming.script=繁` 时 `dc:language=zh-TW`，`简` 时为 `zh-CN`。`dc:title`/NCX 标题使用 `大标题 序号 小标题`（无小标题则 `大标题 序号`）；数字序号在文件名/OPF/NCX/目录至少两位，title 副封面上的卷号不补零，罗马序号保持原样。
 - **文件名**：`[作者] 大标题 序号 小标题 [自制] [简/繁] (台版/日翻) -DSH制作.epub`（无小标题时省略；只有 `bonus:true` 才追加 `[追加特典]`），不再拼 `~label`。模糊的作者/卷号/小标题向用户确认。
 

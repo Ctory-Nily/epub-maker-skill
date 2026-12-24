@@ -51,7 +51,7 @@ description: Use when 用户要把一本中文 EPUB、TXT + 图片散件或同�
 16. **v12 标题去重、段首空白与序号、元数据、命名。**
     - 自动补标题前检查本节开头几个非空块：若已经有一段纯文字与将生成的标题完全相同，把那一处改成唯一的小标题 `p.pius1`，不再插入第二份；没有重复才在开头生成。只去重，不删其它正文。
     - 正文与后记只去掉段落开头最多两个 `　`（v13）；段首半角空格、更多缩进和中间/结尾的 `　` 都保留。`summary.xhtml`/`contents.xhtml` 的旧清洁规则不变。
-    - `DividerNNN.xhtml` 的 `NNN` 必须与紧随其后的 `SectionNNN` 一致（第 0 个 Section 前是 `Divider001`，第 1 个前是 `Divider002`）。正文末尾的隔页没有下面的 Section，**不得自行编号**，必须先问用户命名方式并运行 `confirm "<plan>" trailing_divider_naming --user-said "<用户原话>"`。
+    - `DividerNNN.xhtml` 从 `Divider000.xhtml` 开始编号，`NNN` 必须与紧随其后的 `SectionNNN` 一致（第 0 个 Section 前是 `Divider000`，第 1 个前是 `Divider001`）。正文末尾的隔页没有下面的 Section，**不得自行编号**，必须先问用户命名方式并运行 `confirm "<plan>" trailing_divider_naming --user-said "<用户原话>"`。
     - `dc:publisher` 必须向用户确认；有模板时先告知模板中的出版社并问是否沿用。得到真实回复后运行 `confirm "<plan>" publisher --user-said "<用户原话>"`；缺该类确认 `build` 拒绝。
     - `dc:language` 按确认的 `naming.script`：`繁` → `zh-TW`，`简` → `zh-CN`。`dc:title`、`toc.ncx` 的 `docTitle/text` 用 `大标题 序号 小标题`，无小标题用 `大标题 序号`。文件名/OPF/NCX/目录中的数字序号至少两位（`3`→`03`，`13`→`13`）；**title 副封面上的卷号不补零**（`3`）。罗马序号（如 `XII`）保留并放行。
     - 自制文件名格式：`[作者] 大标题 序号 小标题 [自制] [简/繁] (台版/日翻) -DSH制作.epub`；无小标题则省略小标题。不再拼接 `~label`；`[追加特典]` 仅在 `bonus: true` 时追加。序号不是阿拉伯数字/罗马数字或大小标题不清楚时向用户确认，不要猜。

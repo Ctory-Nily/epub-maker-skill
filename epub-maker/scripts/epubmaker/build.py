@@ -279,19 +279,17 @@ def build_from_plan(plan_path, subset_fonts=False):
                 raise FileNotFoundError("divider missing in loose images: %s" % srcp)
             divider_sources.add(name)
         divider_sources.add(srcp)
-        # v12: DividerNNN must have the same number as the SectionNNN that
-        # follows it. A trailing divider has no following number, so its
-        # naming must be confirmed instead of silently using a different rule.
-        if slot < built_section_total:
-            divider_number = slot + 1
-        else:
+        # v14: DividerNNN starts at Divider000 and has the same number as the
+        # SectionNNN that follows it. A trailing divider has no following
+        # Section, so its slot number is used only after user confirmation.
+        if slot >= built_section_total:
             trailing_ok = (plan.get("confirmations") or {}).get("trailing_divider_naming")
             if not (isinstance(trailing_ok, dict) and str(trailing_ok.get("user_said") or "").strip()):
                 raise PlanError(
                     "divider at the end has no following Section to give it a number. "
                     "Ask the user how to name this trailing divider; after the reply run: "
                     "confirm <plan> trailing_divider_naming --user-said \"<the user's actual reply>\"")
-            divider_number = built_section_total + 1
+        divider_number = slot
         info_file = "Divider%03d.xhtml" % divider_number
         if info_file in divider_files:
             raise PlanError("more than one divider would use %s; ask the user for distinct divider names" % info_file)

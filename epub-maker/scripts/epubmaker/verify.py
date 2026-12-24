@@ -121,7 +121,8 @@ def verify_from_plan(plan_path):
     expected_dividers = []
     for i, d in enumerate(div_plan):
         slot_value = d.get("before_section") if isinstance(d, dict) else None
-        number = slot_value + 1 if isinstance(slot_value, int) and not isinstance(slot_value, bool) and slot_value < len(enabled_for_div) else len(enabled_for_div) + 1
+        number = (slot_value if isinstance(slot_value, int) and not isinstance(slot_value, bool)
+                  and 0 <= slot_value <= len(enabled_for_div) else len(enabled_for_div))
         fname = "Divider%03d.xhtml" % number
         fpath = "OEBPS/Text/" + fname
         expected_dividers.append(fname)
