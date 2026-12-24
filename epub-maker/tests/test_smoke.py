@@ -1034,9 +1034,12 @@ def test_template_clone_mode():
     before_cleanup = sorted(str(p.resolve()) for p in plan_path.parent.rglob("*") if p.is_file())
     r = run("cleanup", plan_path, "--dry-run")
     assert r.returncode == 0 and "CLEANUP DRY RUN" in r.stdout and out.exists(), r.stderr
-    assert "无法回溯" in r.stdout and "FILES TO DELETE (%d):" % len(before_cleanup) in r.stdout, r.stdout
-    missing_from_preview = [p for p in before_cleanup if p not in r.stdout]
-    assert not missing_from_preview, "dry-run must list every file slated for deletion: %r" % missing_from_preview
+    assert "无法回溯" in r.stdout, r.stdout
+    wildcard = str(plan_path.parent.resolve() / "*")
+    assert ("CLEANUP TARGET: %s" % wildcard) in r.stdout, r.stdout
+    assert "files to delete" not in r.stdout.lower() and "FILES TO DELETE" not in r.stdout, r.stdout
+    listed_files = [p for p in before_cleanup if p in r.stdout]
+    assert not listed_files, "dry-run should show only the work-folder wildcard, not file paths: %r" % listed_files
     r = run("cleanup", plan_path)
     assert r.returncode != 0 and "actual reply" in r.stderr.lower() and out.exists()
     original = built.read_bytes()

@@ -97,3 +97,8 @@ python tests/test_convert.py
 ```
 
 应看到 `Ran 9 tests ... OK`。测试验证原书未被修改、输出 ZIP 顺序与未改条目字节保留、注释/脚本/样式/非可见属性不被误转、报告计数确定、t2s 反向转换、错误输入不留下输出、字体必须由用户提供、默认整份嵌入且不需要 `fontTools`、显式 `--subset-fonts` 按转换后实际用字子集、缺字/缺字体/子集化错误会被报告等。
+
+
+## 模块布局（v11）
+
+`SKILL.md` 是总入口（8 步顺序与硬原则），命令和细节在 `references/workflow.md`。`scripts/epub_convert.py` 只保留兼容入口；实际模块在 `scripts/epubmaker_convert/`：`markup.py`、`fonts.py`、`convert.py`、`cli.py`、`common.py`。命令参数与输出行为不变。

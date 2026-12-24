@@ -1,0 +1,504 @@
+"""epub-restyle: mechanical scaffolding for the user's EPUB template.
+
+Commands:
+  inspect-epub   read a Chinese EPUB and write plan.json + report.md
+  inspect-loose  read loose title/author/txt/images and write plan.json + report.md
+  confirm        record the user's actual reply for pages/images/extras/naming
+  name           preview the output path, then record the user's reply for it
+  build          build the templated EPUB (only after all confirmations are recorded)
+  verify         verify text identity, links and package structure
+  japanese       record whether the user has a Japanese original; scan its body only
+  style-edits    propose text-only layout edits (line break / bold / superscript / uppercase)
+  confirm-style  record the user's confirmation for each proposed style edit
+
+Only the Python standard library is required.  The script never rewrites prose:
+it copies source text nodes, changes paragraph markup/classes and renames images.
+"""
+
+from __future__ import annotations
+
+import argparse
+
+import datetime as _dt
+
+import hashlib
+
+import html
+
+import json
+
+import os
+
+import posixpath
+
+import re
+
+import shutil
+
+import subprocess
+
+import sys
+
+import tempfile
+
+import unicodedata
+
+import uuid
+
+import zipfile
+
+from pathlib import Path
+
+import xml.etree.ElementTree as ET
+
+def local(tag):
+    return tag.rsplit("}", 1)[-1]
+
+def clean_ws(s):
+    """Collapse only ASCII whitespace; U+3000 (full-width space) is text."""
+    return _ASCII_WS.sub(" ", s or "").strip(" \t\r\n\f\v")
+
+def normalize_body_text(text):
+    """Clean layout-only noise in body/afterword text without changing words.
+
+    Full-width digits and ASCII letters become their ordinary ASCII forms,
+    U+3000 becomes an ordinary space, and outer spaces are removed.
+    """
+    return (text or "").translate(_FULLWIDTH_ALNUM).replace("\u3000", " ").strip(" ")
+
+def normalize_summary_text(text):
+    """Apply the approved mechanical cleanup to summary paragraphs."""
+    paragraphs = []
+    for line in re.split(r"\r?\n", text or ""):
+        cleaned = normalize_body_text(line)
+        if cleaned:
+            paragraphs.append(cleaned)
+    return "\n".join(paragraphs)
+
+def normalize_contents_markup(markup):
+    """Clean visible text nodes in contents; preserve every tag and attribute.
+
+    Leading U+3000 is removed, remaining U+3000 becomes an ASCII space, and
+    full-width ASCII letters/digits become their ASCII forms.
+    """
+    parts = re.split(r"(<[^>]+>)", markup or "")
+    for i in range(0, len(parts), 2):
+        raw = html.unescape(parts[i])
+        m = re.match(r"[ \t\r\n\f\v\u3000]*", raw)
+        if m:
+            raw = m.group(0).replace("\u3000", "") + raw[m.end():]
+        raw = raw.translate(_FULLWIDTH_ALNUM).replace("\u3000", " ")
+        parts[i] = esc_text(raw)
+    return "".join(parts)
+
+def normalize_body_inline_html(markup):
+    """Unwrap span tags and normalize text nodes; keep all other inline markup."""
+    markup = _SPAN_TAG_RE.sub("", markup or "")
+    parts = re.split(r"(<[^>]+>)", markup)
+    texts = []
+    for i, part in enumerate(parts):
+        if part.startswith("<") and part.endswith(">"):
+            continue
+        if not part:
+            continue
+        # inline_html escapes &, < and >. Decode first so entities such as
+        # &amp; keep their literal meaning while we rewrite visible text.
+        plain = html.unescape(part).translate(_FULLWIDTH_ALNUM).replace("\u3000", " ")
+        texts.append(i)
+        parts[i] = plain
+    if texts:
+        parts[texts[0]] = parts[texts[0]].lstrip(" ")
+        parts[texts[-1]] = parts[texts[-1]].rstrip(" ")
+    return "".join(esc_text(p) if i in texts else p for i, p in enumerate(parts))
+
+def normalize_body_blocks(blocks):
+    """Return copies of body blocks with the v8 layout cleanup applied."""
+    result = []
+    for b in blocks:
+        kind = b.get("kind")
+        if kind == "image":
+            result.append(dict(b))
+            continue
+        nb = dict(b)
+        if kind in ("heading", "para", "subhead", "footnote_def"):
+            if kind == "para" and is_separator_block(b):
+                # Preserve the template's decorative star/diamond separator
+                # and its intentional full-width spacing.
+                result.append(nb)
+                continue
+            if "text" in b:
+                nb["text"] = normalize_body_text(b.get("text", ""))
+            if "html" in b:
+                nb["html"] = normalize_body_inline_html(b.get("html") or "")
+        result.append(nb)
+    return result
+
+def drop_blank_after_pius1(lines):
+    """Remove generated blank paragraphs immediately following a pius1 title."""
+    out = []
+    for line in lines:
+        if out and _PIUS1_LINE_RE.match(out[-1]) and _BLANK_BR_LINE_RE.match(line):
+            continue
+        out.append(line)
+    return out
+
+def compact_css(text):
+    """Remove empty lines (and trailing whitespace) without changing CSS rules."""
+    text = (text or "").replace("\r\n", "\n").replace("\r", "\n")
+    return "\n".join(line.rstrip() for line in text.split("\n") if line.strip()).strip("\n") + "\n"
+
+def compact_xhtml_markup(text):
+    """Collapse runs of blank lines between tags to one; never alter text lines."""
+    text = (text or "").replace("\r\n", "\n").replace("\r", "\n")
+    text = _XHTML_EXTRA_BLANKS_RE.sub(lambda m: "\n\n" + m.group(1), text)
+    return text.rstrip("\n") + "\n"
+
+def heading_fallback_confirmed(plan):
+    record = (plan.get("confirmations") or {}).get(HEADING_FALLBACK_TOPIC)
+    return isinstance(record, dict) and bool(str(record.get("user_said") or "").strip())
+
+def esc_text(s):
+    return (s or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+def esc_attr(s):
+    return html.escape(_CTRL.sub("", s or ""), quote=True)
+
+def esc_value(s):
+    return html.escape(_CTRL.sub("", s or ""), quote=False)
+
+def linkify_html(markup):
+    """Turn bare http(s) URLs in already-escaped inline XHTML into anchors.
+
+    Text nodes outside an existing <a> are linked; existing anchors, markup
+    and the visible characters (including trailing punctuation) are kept.
+    """
+    parts = re.split(r"(<[^>]+>)", markup or "")
+    anchor_depth = 0
+    out = []
+    for part in parts:
+        if part.startswith("<"):
+            tag = part.lower()
+            if re.match(r"<a(?:\s|>)", tag):
+                anchor_depth += 1
+            elif re.match(r"</a\s*>", tag) and anchor_depth:
+                anchor_depth -= 1
+            out.append(part)
+            continue
+        if anchor_depth or "http" not in part.lower():
+            out.append(part)
+            continue
+
+        def repl(m):
+            url, tail = m.group(0), ""
+            while url and url[-1] in _URL_TAIL:
+                tail = url[-1] + tail
+                url = url[:-1]
+            if not url or url.lower().endswith("://"):
+                return m.group(0)
+            return '<a href="%s">%s</a>%s' % (url, url, tail)
+
+        out.append(_URL_RE.sub(repl, part))
+    return "".join(out)
+
+def message_rule_text(block):
+    """True for a source separator line made only of dash/box-drawing chars."""
+    if block.get("kind") not in ("para", "subhead"):
+        return False
+    t = re.sub(r"\s+", "", block.get("text", ""))
+    return len(t) >= 3 and bool(re.fullmatch(r"[─━—–\-_=＝═]+", t))
+
+def message_is_disclaimer(block):
+    """Recognize the trailing legal/reading-tip block of a colophon page."""
+    if block.get("kind") not in ("para", "subhead"):
+        return False
+    t = re.sub(r"\s+", "", block.get("text", ""))
+    return any(hint in t for hint in _MSG_NOTICE_HINTS)
+
+def message_is_red_notice(block):
+    t = re.sub(r"\s+", "", block.get("text", ""))
+    return t.startswith("禁止未") and ("转载" in t or "轉載" in t) and ("资源" in t or "資源" in t)
+
+def is_separator_block(block):
+    """A paragraph made only of ornamental symbols, whatever symbol it uses.
+
+    Explicit source classes win. A single strong ornament (※, ◆, ★…) is enough;
+    lighter dots/dashes/ellipses need at least three visible characters so that
+    ordinary dialogue such as a standalone `……` is not treated as a divider.
+    """
+    if block.get("kind") != "para":
+        return False
+    cls = block.get("orig_class") or ""
+    if re.search(r"(?i)(asterisk|separator|divider|ornament|dinkus|scene[-_ ]?break)", cls):
+        return True
+    text = re.sub(r"\s+", "", block.get("text", ""))
+    if not text:
+        return False
+    if all(ch in _STRONG_SEPARATOR_CHARS or unicodedata.category(ch) == "So" for ch in text):
+        return True
+    if len(text) >= 3 and all(
+            ch in _STRONG_SEPARATOR_CHARS or ch in _LIGHT_SEPARATOR_CHARS
+            or unicodedata.category(ch) == "So" for ch in text):
+        return True
+    return False
+
+def parse_xml(data):
+    """Parse XHTML/XML bytes, repairing a few common HTML named entities."""
+    try:
+        return ET.fromstring(data)
+    except ET.ParseError:
+        text = data.decode("utf-8", "replace") if isinstance(data, bytes) else data
+        named = {
+            "nbsp": "160", "mdash": "8212", "ndash": "8211", "hellip": "8230",
+            "ldquo": "8220", "rdquo": "8221", "lsquo": "8216", "rsquo": "8217",
+            "middot": "183", "times": "215", "copy": "169", "reg": "174",
+            "zwj": "8205", "zwnj": "8204", "ensp": "8194", "emsp": "8195",
+            "thinsp": "8201",
+        }
+
+        def _rep(m):
+            return "&" + ("#" + named.get(m.group(1), "32")) + ";"
+
+        # Only replace entities that are not already numeric/XML built-ins.
+        text = re.sub(r"&([A-Za-z][A-Za-z0-9]+);", lambda m: _rep(m) if m.group(1) in named else m.group(0), text)
+        return ET.fromstring(text.encode("utf-8"))
+
+def child_elems(el, name=None):
+    return [c for c in list(el) if name is None or local(c.tag) == name]
+
+def first_child(el, name):
+    for c in list(el):
+        if local(c.tag) == name:
+            return c
+    return None
+
+def split_href(base_dir, href):
+    """Return (resolved posix path, fragment) for a relative href."""
+    href = (href or "").strip()
+    frag = ""
+    if "#" in href:
+        href, frag = href.split("#", 1)
+    href = href.split("?", 1)[0]
+    from urllib.parse import unquote
+    href = unquote(href)
+    if not href:
+        return None, frag
+    joined = posixpath.normpath(posixpath.join(base_dir, href))
+    if joined.startswith("./"):
+        joined = joined[2:]
+    return joined, frag
+
+def ext_of(path):
+    return posixpath.splitext(path)[1].lower()
+
+def image_ext(path):
+    e = ext_of(path)
+    if e == ".jpeg":
+        e = ".jpg"
+    if e not in (".jpg", ".png", ".gif", ".webp", ".svg", ".bmp"):
+        e = ".jpg"
+    return e
+
+def media_type_for(path):
+    e = ext_of(path)
+    return {
+        ".xhtml": "application/xhtml+xml", ".html": "application/xhtml+xml",
+        ".css": "text/css", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+        ".png": "image/png", ".gif": "image/gif", ".svg": "image/svg+xml",
+        ".webp": "image/webp", ".ttf": "font/ttf", ".otf": "font/otf",
+        ".woff": "font/woff", ".woff2": "font/woff2", ".ncx": "application/x-dtbncx+xml",
+    }.get(e, "application/octet-stream")
+
+class PlanError(ValueError):
+    """The plan has not been confirmed, or cannot be built safely."""
+
+def empty_confirmations():
+    """Per-topic user replies are recorded only after the user actually answers."""
+    return {topic: None for topic in USER_CONFIRMATION_TOPICS}
+
+def _user_reply(user_said):
+    reply = str(user_said or "").strip()
+    if not reply:
+        raise PlanError("the user's actual reply is required for --user-said; "
+                        "do not quote your own question or invent a reply")
+    return reply
+
+def missing_user_confirmations(plan):
+    records = plan.get("confirmations")
+    if not isinstance(records, dict):
+        return list(USER_CONFIRMATION_TOPICS)
+    missing = []
+    for topic in USER_CONFIRMATION_TOPICS:
+        record = records.get(topic)
+        if not isinstance(record, dict) or not str(record.get("user_said") or "").strip():
+            missing.append(topic)
+    return missing
+
+def require_user_confirmations(plan):
+    missing = missing_user_confirmations(plan)
+    if missing:
+        hint = ""
+        if "japanese" in missing:
+            hint += (" For japanese, ask whether the user has a Japanese original (and its path if yes), "
+                     "then run: japanese <plan> --user-said \"<the user's actual reply>\" "
+                     "(add --path <Japanese EPUB> only when the user gave one).")
+        message = (
+            "missing user confirmations: %s. Show report.md and the picture previews to the user, "
+            "ask for their actual reply and end the turn. Only after they reply run: "
+            "confirm <plan> <topics> --user-said \"<the user's actual reply>\" for pages/images/extras/naming."
+            % ", ".join(missing)
+        )
+        message += hint + " Never fill confirmations with your own question, a guess, or an invented quote."
+        raise PlanError(message)
+
+def resolve_against(path, base):
+    if not path:
+        return path
+    p = Path(path)
+    if not p.is_absolute():
+        p = Path(base) / p
+    return str(p.resolve())
+
+SKILL_DIR = Path(__file__).resolve().parent.parent.parent
+
+ASSETS = SKILL_DIR / "assets"
+
+XHTML_LANG = "zh-CN"
+
+EPUB_NS = "http://www.idpf.org/2007/ops"
+
+XLINK_NS = "http://www.w3.org/1999/xlink"
+
+IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg", ".bmp")
+
+WORKDIR_MARKER_NAME = ".epub-maker-workdir.json"
+
+VERIFY_REPORT_NAME = "verify-report.json"
+
+FONT_HELP_TEXT = (
+    "本技能不自动识别、选择或下载字体。请用户自己提供原字体文件（放到 fonts_dir）；"
+    "用户可用 LikeFont（https://www.likefont.com/）辅助识别、"
+    "超级字体整合包 XZ（https://pan.acgrip.com/?dir=%E8%B6%85%E7%BA%A7%E5%AD%97%E4%BD%93%E6%95%B4%E5%90%88%E5%8C%85%20XZ）下载查找，"
+    "但须自行确认授权；脚本只校验并裁剪用户提供的字体。"
+)
+
+USER_CONFIRMATION_TOPICS = {
+    "pages": "页面识别、正文顺序，以及制作信息/简介/副封面的去留",
+    "images": "封面及每张图片的角色、顺序和未使用图",
+    "extras": "后记/特典的内容、去留，以及是否追加特典",
+    "naming": "作者、书名、卷号与命名选项（台版/日翻、简/繁、自制标签）",
+    "japanese": "是否有日文原档、原档路径，以及是否对照正文样式（没有则明确回答没有）",
+}
+
+HEADING_FALLBACK_TOPIC = "heading_fallback"
+
+OPTIONAL_CONFIRMATION_TOPICS = {
+    HEADING_FALLBACK_TOPIC: "源正文没有小标题时，是否允许生成小标题并移除其后的空白段落",
+}
+
+_ASCII_WS = re.compile(r"[ \t\r\n\f\v]+")
+
+_CTRL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+
+_FULLWIDTH_ALNUM = str.maketrans(
+    {chr(0xFF10 + i): chr(0x30 + i) for i in range(10)}
+    | {chr(0xFF41 + i): chr(0x61 + i) for i in range(26)}
+    | {chr(0xFF21 + i): chr(0x41 + i) for i in range(26)}
+)
+
+_SPAN_TAG_RE = re.compile(r"</?span\b[^>]*>", re.I)
+
+_BLANK_BR_HTML_RE = re.compile(r"<br\s*/?>", re.I)
+
+_PIUS1_LINE_RE = re.compile(r'^\s*<p class="pius1">.*</p>\s*$', re.S)
+
+_BLANK_BR_LINE_RE = re.compile(r'^\s*<p(?:\s[^>]*)?>\s*(?:<br\s*/?>\s*)+\s*</p>\s*$', re.I | re.S)
+
+_XHTML_EXTRA_BLANKS_RE = re.compile(r"(?<=>)[ \t]*\n(?:[ \t]*\n)+([ \t]*)(?=<)")
+
+_URL_RE = re.compile(r"https?://[^\s<>\"']+", re.I)
+
+_URL_TAIL = ".,;:!?)]}，。；：！？、）】》」』…"
+
+_MSG_NOTICE_HINTS = (
+    "本书所用素材", "本書所用素材", "如果喜欢本书", "如果喜歡本書",
+    "任何对本书", "任何對本書", "下载后请", "下載後請", "建议使用", "建議使用",
+)
+
+_STRONG_SEPARATOR_CHARS = set(
+    "＊*✱✲✳✴✵✶✷✸✹✺✻✼✽❇✿❀★☆✦✧✩✪✫✬✭✮✯✰⋆"
+    "◇◆◈◉●○◎◍❖※❦❧☙♡♥♠♣♦♪♫＃＠@")
+
+_LIGHT_SEPARATOR_CHARS = set("…⋯‥·•・･-—–―─━＝=~〜～_＿.．+＋")
+
+BLOCK_TAGS = {"p", "h1", "h2", "h3", "h4", "h5", "h6"}
+
+CONTAINER_TAGS = {"div", "section", "article", "main", "blockquote", "figure", "figcaption",
+                  "header", "footer", "aside", "li", "ul", "ol", "dl", "dt", "dd", "table",
+                  "tbody", "thead", "tfoot", "tr", "td", "th", "body", "center"}
+
+_SKIP_INLINE = {"img", "image", "svg"}
+
+_KEEP_ATTRS = {"id", "class", "style", "title", "lang", "dir", "href", "src", "alt",
+               "colspan", "rowspan"}
+
+_NOTE_REF_TOKEN = "\ue000RESTYLE_NOTE_REF:"
+
+_NOTE_REF_END = "\ue001"
+
+_NOTE_REF_RE = re.compile("\ue000RESTYLE_NOTE_REF:(.*?)\u241f(.*?)\ue001", re.S)
+
+FRONT_LABEL_TOKENS = [
+    "封面", "扉页", "书名页", "版权", "目录", "内容简介", "内容提要", "作品简介", "作者简介",
+    "制作信息", "制作人员", "制作组", "致谢", "credits", "copyright", "titlepage",
+    "title page", "contents", "table of contents",
+]
+
+POSTSCRIPT_RE = re.compile(r"^\s*(后记|後記|postscript|afterword|あとがき|作者的话|作者的話)\s*$", re.I)
+
+SUMMARY_TITLES = {
+    "简介", "簡介", "简介页", "簡介頁", "内容简介", "內容簡介", "内容提要", "內容提要",
+    "作品简介", "作品簡介", "故事简介", "故事簡介", "书籍简介", "書籍簡介",
+    "本书简介", "本書簡介", "剧情简介", "劇情簡介",
+}
+
+MESSAGE_TITLES = {
+    "制作信息", "製作信息", "制作信息页", "製作信息頁", "制作人员", "製作人員",
+    "制作人员名单", "製作人員名單", "制作组", "製作組", "制作团队", "製作團隊",
+    "制作成员", "製作成員", "credits",
+}
+
+STYLE_EDIT_TYPES = ("linebreak", "bold", "superscript", "uppercase")
+
+STYLE_TAG_OPEN = {
+    "bold": '<span class="bold">',
+    "superscript": "<sup>",
+    "uppercase": '<span class="upper">',
+}
+
+STYLE_TAG_CLOSE = {"bold": "</span>", "superscript": "</sup>", "uppercase": "</span>"}
+
+JA_BODY_LABEL_RE = re.compile(
+    r"(?:第\s*[0-9０-９一二三四五六七八九十百〇零]{1,5}\s*[章話回部幕]|"
+    r"プロローグ|エピローグ|序章|終章|番外|幕間|短編|書き下ろし|書き下し|"
+    r"interlude|prologue|epilogue|chapter)", re.I)
+
+JA_BACK_LABEL_RE = re.compile(
+    r"^(?:あとがき|後書き|後書|後記|まえがき|前書き|序文|謝辞|著者|作者|"
+    r"イラスト(?:レーター)?|挿絵|ファンレター|奥付|目次|著者紹介|作者紹介|"
+    r"afterword|postscript|colophon|about the author|notice|特典)", re.I)
+
+JA_BACK_PATH_TOKENS = ("afterword", "postscript", "colophon", "author-note", "about-author")
+
+BIG_HEAD_RE = re.compile(
+    r"^(?:第\s*[0-9零一二三四五六七八九十百千万两〇]+\s*(?:章|回|卷|部|篇|集|节|话|幕)|"
+    r"序章|序言|序幕|楔子|引子|终章|尾声|终幕|后记|後記|番外|特典|附录|附錄|"
+    r"Chapter\s+[0-9IVXLCDM]+|Prologue|Epilogue|Afterword)\b", re.I)
+
+SMALL_HEAD_RE = re.compile(r"^(?:[（(][0-9一二三四五六七八九十]+[）)]|[一二三四五六七八九十]+[、．.]|\d{1,2}[、．.])\s*\S")
+
+CONTAINER_XML = ('<?xml version="1.0" encoding="UTF-8"?>\n'
+                 '<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">\n'
+                 '    <rootfiles>\n'
+                 '        <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>\n'
+                 '   </rootfiles>\n'
+                 '</container>\n')

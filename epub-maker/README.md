@@ -6,7 +6,7 @@
 
 ## v10 最新调整
 
-- **每次严格按 `SKILL.md` 顶部 12 步顺序执行。** 不得跳步、合并步骤或直接跳到构建；每步向用户简报结果，需确认就停下等真实回复。清理询问固定为最后一步，必须同时列出删除影响与完整待删文件清单。
+- **每次严格按 `SKILL.md` 顶部 12 步顺序执行。** 不得跳步、合并步骤或直接跳到构建；每步向用户简报结果，需确认就停下等真实回复。清理询问固定为最后一步，必须说明删除影响，并给出整个工作目录的通配符提示（如 `<work>\*`）。
 - **空白规范。** 成品 `style.css` 无多余空行；所有成品 XHTML 任意两标签之间至多一个空行（`\n\n`）。只折叠标签外部空白，不改标签、属性或文字内容。
 - **正文页首块必须是小标题。** 正文 `Section*.xhtml` 的第一个内容块应为 `p.pius1` 或 `biaoti2`；若源书缺少类似标题的正文位置，不得自行补标题或合并段落，必须询问用户。确认后可记录 `heading_fallback`，`build` 会据此用已确认的目录标题生成小标题并写 warning；未确认时构建拒绝。
 - **模板与固定元素。** 兜底样式在 `assets/style.css`，固定注释图标在 `assets/Images/note.png`；版式规范见 `references/template.md`。用户成品卷的 CSS 合并结果写入工作目录的 `template-style.css`，其来源在 `plan.json` 的 `template_clone.css_file` / `css_sources`。有成品卷模板时只以模板 CSS 为基础，不再叠加兜底样式。
@@ -31,7 +31,7 @@
 
 ## v6 新增
 
-- **清理工作目录**：`inspect-epub` / `inspect-loose` 会给工作目录写 `.epub-maker-workdir.json` 标记，`verify` 会把本次通过结果写入 `verify-report.json`（输出 EPUB 的绝对路径、SHA-256、字节数）。制作或修改 EPUB 完成后必须运行 `cleanup --dry-run`，把**删除影响**和**逐个列出的待删文件绝对路径**同时发给用户并等待回复。用户明确同意才可把原话交给 `cleanup --user-said` 删除整个工作目录；不同意或未回复时保留全部文件，不做任何删除。脚本只删带标记的工作目录，拒绝删成品 EPUB、未通过或过期的验证记录、被改过或已不存在的输出、未标记目录。原书、成品和别的目录不受影响。
+- **清理工作目录**：`inspect-epub` / `inspect-loose` 会给工作目录写 `.epub-maker-workdir.json` 标记，`verify` 会把本次通过结果写入 `verify-report.json`（输出 EPUB 的绝对路径、SHA-256、字节数）。制作或修改 EPUB 完成后必须运行 `cleanup --dry-run`，把**删除影响**和**`CLEANUP TARGET: <work>\*`** 同时发给用户并等待回复。`*` 只是显示上的目录通配符，不再逐个列文件；用户明确同意才可把原话交给 `cleanup --user-said` 删除整个工作目录；不同意或未回复时保留全部文件，不做任何删除。脚本只删带标记的工作目录，拒绝删成品 EPUB、未通过或过期的验证记录、被改过或已不存在的输出、未标记目录。原书、成品和别的目录不受影响。
 - **名字**：skill 的调用名现在是 `/epub-maker`，脚本文件名仍是 `scripts/epub_restyle.py`。
 
 ## 配套 Skill：简繁转换
@@ -83,9 +83,17 @@ epub-maker/
 │   ├── style.css            你参考成品的样式，末尾新增 `.upper`（经确认的大写显示）
 │   └── Images/note.png      模板自带的注释图标（每本必带）
 ├── references/
-│   ├── template.md          成品目录、页面骨架、类名、副封面与脚注
-│   └── plan-schema.md       plan.json 与散件 blocks 字段
-├── scripts/epub_restyle.py  脚本（核心用标准库；默认完整嵌入字体，--subset-fonts 才用 fontTools/pyftsubset）
+│   ├── workflow.md          分：逐阶段操作与命令
+│   ├── confirmations.md     分：确认闸门与用户回复
+│   ├── fonts.md             分：字体确认与提供
+│   ├── japanese-style.md    分：日文原档正文样式对照
+│   ├── cleanup.md           分：交付后的清理询问
+│   ├── template.md          细则：成品目录、页面骨架、类名、副封面与脚注
+│   └── plan-schema.md       细则：plan.json 与散件 blocks 字段
+├── scripts/
+│   ├── epub_restyle.py      兼容入口（命令与参数保持不变）
+│   ├── template_clone.py    模板克隆兼容入口
+│   └── epubmaker/           源码模块：common/source/inspect/confirm/japanese/render/fonts/template/build/verify/cleanup/cli
 ├── tests/test_smoke.py      合成小书的自动冒烟测试
 └── test-work/               本地演练产物（不随分发包，不属于正式成品）
 ```
@@ -129,8 +137,8 @@ python scripts/epub_restyle.py build "<work>/plan.json"
 # 5) 必须通过验证
 python scripts/epub_restyle.py verify "<work>/plan.json"
 
-# 6) 工作目录清理：dry-run 会逐行列出全部待删文件绝对路径并打印删除影响
-#    必须把影响说明和完整清单一起发给用户，暂停并等待真实回复
+# 6) 工作目录清理：dry-run 会打印删除影响和整个目录的通配符提示
+#    必须把影响说明和 `CLEANUP TARGET: <work>\*` 一起发给用户，暂停并等待真实回复
 python scripts/epub_restyle.py cleanup "<work>/plan.json" --dry-run
 # 仅在用户明确同意删除清单中的全部文件后，才把用户原话交给脚本
 python scripts/epub_restyle.py cleanup "<work>/plan.json" --user-said "<用户实际同意删除的原话>"
@@ -146,7 +154,7 @@ python scripts/epub_restyle.py cleanup "<work>/plan.json" --user-said "<用户�
 
 构建完后查 `build-report.json`：`blank_pages`、`fonts_missing`、`font_warnings`、`packaged_images`、`unused_images`、`dividers`（含 `starts_chapter`）、`font_subsetting`（默认 `mode="full"`/`enabled=false`/`kept_full`；显式 `--subset-fonts` 时为 `subsetted`/`missing_chars`/`characters_by_font`）、`fonts_embedded`、`fonts_required_by_css`、`font_classes_added`、`style_edits_applied`、`style_edits_rejected`、`metadata`、`extra_images`、`template_css`、`template_title`、`notes`、`blank_whitespace`（空白压缩结果）、`heading_fallback`（自动补的小标题与确认状态）、`heading_fallback_confirmed`。`VERIFY: PASS` 会核对 EPUB 容器结构、manifest/spine、内部链接、脚注锚点与回链、固定 `note.png`、隔页顺序、源图片字节、字体引用以及正文与脚注文字一致性（去除已确认样式标签/空白后比对）。v4/v5/v7/v8/v9/v10 的日文样式确认、可扩展 `titleN`/`illusN` 字体、默认完整字体嵌入、显式 `--subset-fonts`、模板 CSS 唯一样式来源与合并顺序、title 询问、目录原 class/style 保留与链接重写、额外图片确认、简介/目录机械清洁、仅 `pius1` 后清空行而保留 `biaoti2` 后空行、逐项确认、文字保持、CSS/XHTML 空白压缩及无标题正文必须用户确认由 `tests/test_smoke.py` 的独立断言检查，也要自己核对 build-report 或成品。
 
-每次制作或修改 EPUB 完成后，都必须先运行 `cleanup <work>/plan.json --dry-run`，把打印的 `CLEANUP IMPACT` 和 `FILES TO DELETE (N):` 下面每个文件的完整绝对路径一起发给用户，说明删除后无法回溯 `plan.json`、`blocks`、候选图、报告、临时字体/CSS 等中间产物，如需改版或重建须重新 `inspect`；成品 EPUB、原书、用户原字体和其他目录不受影响。然后暂停等用户真实回复：明确同意才运行 `cleanup <work>/plan.json --user-said "<用户实际同意删除的原话>"`；不同意、只同意保留部分或意思不明时，保留全部文件、不做删除。脚本拒绝删除没有 `inspect-*` 标记的目录、把成品放在工作目录内部的输出、`verify-report.json` 不是 PASS、输出路径不符或成品哈希与已验证值不一致的情况，也不会碰原书和其他目录。不要把 `--user-said` 写成 agent 自己的建议。
+每次制作或修改 EPUB 完成后，都必须先运行 `cleanup <work>/plan.json --dry-run`，把打印的 `CLEANUP IMPACT` 和 `CLEANUP TARGET: <work>\*` 一起发给用户，说明删除后无法回溯 `plan.json`、`blocks`、候选图、报告、临时字体/CSS 等中间产物，如需改版或重建须重新 `inspect`；成品 EPUB、原书、用户原字体和其他目录不受影响。然后暂停等用户真实回复：明确同意才运行 `cleanup <work>/plan.json --user-said "<用户实际同意删除的原话>"`；不同意、只同意保留部分或意思不明时，保留全部文件、不做删除。脚本拒绝删除没有 `inspect-*` 标记的目录、把成品放在工作目录内部的输出、`verify-report.json` 不是 PASS、输出路径不符或成品哈希与已验证值不一致的情况，也不会碰原书和其他目录。不要把 `--user-said` 写成 agent 自己的建议。
 
 具体工作流（看候选图、确认封面/彩页/章节隔页/正文插图、确认自动识别的制作信息/简介、请用户提供字体、确认副封面是否采用模板、处理空白骨架页）都写在 [SKILL.md](SKILL.md)。字段细节见 [references/plan-schema.md](references/plan-schema.md)，模板与 class-only 副封面/脚注示例见 [references/template.md](references/template.md)。
 
@@ -163,7 +171,10 @@ Windows 的对应位置是 `%USERPROFILE%\.dsh\skills\epub-maker\`。带上 `SKI
 ## 已做的验证
 
 - `python tests/test_smoke.py`：合成 EPUB 模式 + 散件模式 + 日文样式确认模式 + 模板克隆模式全部通过。覆盖确认闸门、图片角色、制作信息/简介、目录图片入口 `contents-illus.xhtml`、字体打包、note.png 原字节必带、unused_images、`extra_images` 必须确认；隔页 `starts_chapter` 的目录/NXC、星号分隔、正文图片空行规则、源书脚注格式、重复引用的唯一锚点/有效回链、`extra_css` 追加、元数据按命名统一；v4 的日文原档回答记录与正文限定扫描、日文证据提议、逐项 `confirm-style` 批准/拒绝、文字/脚注不变；v5.1 的模板卷 CSS 合并/冲突优先级、目录 class/style/内嵌标记保留与链接重写、模板 `--replace` 只改可见文字、源书额外小图确认；v7 的 title 必问模板、模板 CSS 覆盖内置样式、用户字体提示；v8 的去前导全角空格、句内全角空格转半角、span 去壳保字、全角字母数字转半角、标题后不留空行、图片后已有空行不重复；v9 的默认完整原字体嵌入（无 fontTools 也可）、显式 `--subset-fonts`、简介/目录机械清洁及仅 `pius1` 后空行清理（保留 `biaoti2` 后空行）。
-- v6：工作目录标记、`verify` 写入的验证报告、`cleanup --dry-run` 的删除影响说明与逐文件绝对路径清单，以及拒绝未标记目录、未验证/输出不符/被改过的成品、缺用户确认的清理安全断言。
+- v6：工作目录标记、`verify` 写入的验证报告、`cleanup --dry-run` 的删除影响说明与工作目录通配符提示，以及拒绝未标记目录、未验证/输出不符/被改过的成品、缺用户确认的清理安全断言。
 - 用参考成品的真实中文成品（已有制作信息页与简介页）重跑 `inspect-epub`：识别出制作信息、简介、六章正文与图片角色候选；只验证检查报告，不把参考成品当交付书。
 
 测试脚本不联网（生成测试用的最小字体文件靠本地生成），也不修改你的三本原书。
+
+
+模块化说明：v11 把脚本实现拆到 `scripts/epubmaker/`，文档按“总（SKILL.md）→ 分（references/workflow.md 等）→ 细则（template.md、plan-schema.md）”组织。旧入口 `scripts/epub_restyle.py` 保留，命令行与产物不变。`epub-maker-convert` 同理拆为 `scripts/epubmaker_convert/`，细则在 `references/workflow.md`。
