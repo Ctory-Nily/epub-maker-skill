@@ -1,11 +1,12 @@
 # epub-maker-skill
 
-面向中文 EPUB 制作的两个 Agent Skill。请只处理你有权使用的 EPUB、图片与字体；仓库不分发任何书籍或字体。
+面向中文 EPUB 制作与加工的 Agent Skill。请只处理你有权使用的 EPUB、图片与字体；仓库不分发任何书籍或字体。
 
 | Skill | 用途 |
 | --- | --- |
 | [`epub-maker`](epub-maker/) | 把已有的中文 EPUB、TXT＋图片散件，或同系列尚未排版的新卷，按用户自制成品的样式重排。可选对照用户提供的日文原档，逐项确认后调整正文样式。 |
 | [`epub-maker-convert`](epub-maker-convert/) | 使用 OpenCC，在保留版式、目录链接、图片和字体的前提下，对已有 EPUB 做简繁转换。默认整份嵌入用户的原字体，仅显式传入 `--subset-fonts` 时才按用字精简字库。 |
+| [`epub-maker-jp-span`](epub-maker-jp-span/) | 只给 `Section*.xhtml` 与 `Postscript.xhtml` 中的日语文字加用户指定 class 的 `<span>`（包括 `p`、脚注 `li`、`rt`、`sup`、行内 `em`）。只加标签、不改字；修改前必须把每处原句和改后样子发给用户确认。 |
 
 ## 安装
 
@@ -14,10 +15,11 @@
 ```text
 ~/.dsh/skills/
 ├── epub-maker/
-└── epub-maker-convert/
+├── epub-maker-convert/
+└── epub-maker-jp-span/
 ```
 
-Windows 上 `~` 对应 `%USERPROFILE%`。安装后可用 `/epub-maker` 或 `/epub-maker-convert` 调用。
+Windows 上 `~` 对应 `%USERPROFILE%`。安装后可用 `/epub-maker`、`/epub-maker-convert` 或 `/epub-maker-jp-span` 调用。
 
 ## 依赖
 
@@ -28,6 +30,7 @@ Windows 上 `~` 对应 `%USERPROFILE%`。安装后可用 `/epub-maker` 或 `/epu
   ```powershell
   python -m pip install -r epub-maker-convert/requirements.txt
   ```
+- `epub-maker-jp-span` 只用 Python 3 标准库。
 
 ## 模板在哪里
 
@@ -47,9 +50,9 @@ Windows 上 `~` 对应 `%USERPROFILE%`。安装后可用 `/epub-maker` 或 `/epu
 
 ## 使用要点
 
-1. 两个技能都先检查输入、交付需要确认的清单，收到用户真实回复后再制作或转换；生成新文件，不覆盖原书，不改写、翻译或润色正文。
+1. 所有技能都先检查输入、交付需要确认的清单，收到用户真实回复后再制作、转换或标注；生成新文件，不覆盖原书，不改写、翻译或润色正文。
 2. `epub-maker` 完成后要运行 `verify` 并交付成品 EPUB。随后必须运行 `cleanup --dry-run`，把删除影响和完整待删文件清单一起发给用户；用户同意才删除，否则全部保留。
-3. 具体流程见 [`epub-maker/SKILL.md`](epub-maker/SKILL.md)，使用说明见 [`epub-maker/README.md`](epub-maker/README.md)。简繁转换见 [`epub-maker-convert/SKILL.md`](epub-maker-convert/SKILL.md) 和 [`epub-maker-convert/README.md`](epub-maker-convert/README.md)。
+3. 具体流程见 [`epub-maker/SKILL.md`](epub-maker/SKILL.md)，使用说明见 [`epub-maker/README.md`](epub-maker/README.md)。简繁转换见 [`epub-maker-convert/SKILL.md`](epub-maker-convert/SKILL.md) 和 [`epub-maker-convert/README.md`](epub-maker-convert/README.md)。日文 span 标注见 [`epub-maker-jp-span/SKILL.md`](epub-maker-jp-span/SKILL.md) 和 [`epub-maker-jp-span/README.md`](epub-maker-jp-span/README.md)。
 
 ## 测试
 
@@ -59,6 +62,9 @@ python tests/test_smoke.py
 
 cd ../epub-maker-convert
 python tests/test_convert.py
+
+cd ../epub-maker-jp-span
+python tests/test_jp_span.py
 ```
 
 测试只使用合成书稿和最小字体，不访问网络。
