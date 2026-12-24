@@ -1166,9 +1166,37 @@ def check_v10_formatting_and_gate():
     print("V10 WHITESPACE AND HEADING GATE TEST: PASS")
 
 
+def check_v13_section_indent():
+    mod = load_restyle_module()
+    # v13: in Section/Postscript paragraphs remove at most two leading U+3000.
+    assert mod.normalize_section_text("　一") == "一"
+    assert mod.normalize_section_text("　　一") == "一"
+    assert mod.normalize_section_text("　　　一") == "　一"
+    assert mod.normalize_section_text("　　　　一") == "　　一"
+    assert mod.normalize_section_text("　　　　　　一") == "　　　　一"
+    assert mod.normalize_section_text("　　　　　　　　　　　　一") == "　　　　　　　　　　一"
+    assert mod.normalize_section_text(" 　　一") == " 　　一", "half-width leading space is not eligible"
+    assert mod.normalize_section_text("甲　乙　") == "甲　乙　", "keep U+3000 after the start"
+    assert mod.normalize_section_text("　　甲　乙　") == "甲　乙　"
+    plain = [{"kind": "para", "text": "　　<br/>"}, {"kind": "para", "text": "　　　　<ruby>生乃所應恐怖的肉親<rt>生乃所應恐怖的肉親</rt></ruby>"}]
+    normalized = mod.normalize_body_blocks(plain)
+    assert normalized[0]["text"] == "<br/>"
+    assert normalized[1]["text"] == "　　<ruby>生乃所應恐怖的肉親<rt>生乃所應恐怖的肉親</rt></ruby>"
+    inline = mod.normalize_body_inline_html("　　「<ruby>死乃所應畏懼的鄰人<rt>死乃所應畏懼的鄰人</rt></ruby>")
+    assert inline == "「<ruby>死乃所應畏懼的鄰人<rt>死乃所應畏懼的鄰人</rt></ruby>"
+    inline6 = mod.normalize_body_inline_html("　　　　<emphasis>生乃所應恐怖的肉親</emphasis>")
+    assert inline6 == "　　<emphasis>生乃所應恐怖的肉親</emphasis>"
+    inline_blank = mod.normalize_body_inline_html("　　<br/>")
+    assert inline_blank == "<br/>"
+    # Summary/contents retain their pre-v13 cleaning behavior.
+    assert mod.normalize_summary_text("　　　　X　Y") == "X　Y"
+    print("V13 SECTION LEADING INDENT TEST: PASS")
+
+
 if __name__ == "__main__":
     check_name_patterns()
     check_v10_formatting_and_gate()
+    check_v13_section_indent()
     test_epub_mode()
     test_illustrated_contents_lead()
     test_loose_mode()

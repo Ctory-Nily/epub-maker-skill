@@ -1,7 +1,7 @@
 """Verify the final EPUB package, links, text and resources."""
 from __future__ import annotations
 
-from .common import ASSETS, Path, VERIFY_REPORT_NAME, _dt, child_elems, ext_of, first_child, image_ext, json, local, normalize_body_text, normalize_summary_text, parse_xml, posixpath, re, resolve_against, split_href, zipfile
+from .common import ASSETS, Path, VERIFY_REPORT_NAME, _dt, child_elems, ext_of, first_child, image_ext, json, local, normalize_section_text, normalize_summary_text, parse_xml, posixpath, re, resolve_against, split_href, zipfile
 from .source import Source, canonical, extract_blocks, is_footnote_def, read_package
 from .confirm import _sha256_file, write_json
 
@@ -262,11 +262,11 @@ def verify_from_plan(plan_path):
 
     # ---- text identity --------------------------------------------------
     def flow_text(blocks):
-        return "".join(normalize_body_text(b.get("text", "")) for b in blocks
+        return "".join(normalize_section_text(b.get("text", "")) for b in blocks
                        if b.get("kind") not in ("image", "footnote_def"))
 
     def footnote_texts(blocks):
-        return sorted(canonical(normalize_body_text(b.get("text", ""))) for b in blocks
+        return sorted(canonical(normalize_section_text(b.get("text", ""))) for b in blocks
                       if b.get("kind") == "footnote_def")
 
     def out_blocks(path):

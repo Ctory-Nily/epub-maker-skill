@@ -62,10 +62,30 @@ def normalize_body_text(text):
     """Clean layout-only noise in body/afterword text without changing words.
 
     Full-width digits and ASCII letters become their ordinary ASCII forms,
-    only U+3000 at the very start is a layout indent and is removed; U+3000
-    inside the sentence or at its end is protected book text (v12).
+    leading layout whitespace is removed for summary text. Section/afterword
+    text uses normalize_section_text (v13), which keeps all but two leading
+    U+3000 indent characters.
     """
     return (text or "").translate(_FULLWIDTH_ALNUM).lstrip(" \u3000").rstrip(" ")
+
+def normalize_section_text(text):
+    """Remove at most two leading U+3000 from a Section/afterword paragraph.
+
+    Only U+3000 at the very start is eligible. ASCII spaces are not layout
+    indentation for this rule, and U+3000 inside or at the end is preserved.
+    """
+    text = (text or "").translate(_FULLWIDTH_ALNUM).rstrip(" ")
+    n = 0
+    while n < 2 and n < len(text) and text[n] == "\u3000":
+        n += 1
+    return text[n:]
+
+def strip_section_indent(text):
+    """Remove at most two leading U+3000 without any other text changes."""
+    n = 0
+    while n < 2 and n < len(text or "") and text[n] == "\u3000":
+        n += 1
+    return (text or "")[n:]
 
 def normalize_summary_text(text):
     """Apply the approved mechanical cleanup to summary paragraphs."""
@@ -108,7 +128,7 @@ def normalize_body_inline_html(markup):
         texts.append(i)
         parts[i] = plain
     if texts:
-        parts[texts[0]] = parts[texts[0]].lstrip(" \u3000")
+        parts[texts[0]] = strip_section_indent(parts[texts[0]])
         parts[texts[-1]] = parts[texts[-1]].rstrip(" ")
     return "".join(esc_text(p) if i in texts else p for i, p in enumerate(parts))
 
@@ -128,7 +148,7 @@ def normalize_body_blocks(blocks):
                 result.append(nb)
                 continue
             if "text" in b:
-                nb["text"] = normalize_body_text(b.get("text", ""))
+                nb["text"] = normalize_section_text(b.get("text", ""))
             if "html" in b:
                 nb["html"] = normalize_body_inline_html(b.get("html") or "")
         result.append(nb)
