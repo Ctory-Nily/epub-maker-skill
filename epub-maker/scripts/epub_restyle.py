@@ -57,6 +57,11 @@ USER_CONFIRMATION_TOPICS = {
     "naming": "作者、书名、卷号与命名选项（台版/日翻、简/繁、自制标签）",
     "japanese": "是否有日文原档、原档路径，以及是否对照正文样式（没有则明确回答没有）",
 }
+# Optional topic: only required when a section has no heading in the source.
+HEADING_FALLBACK_TOPIC = "heading_fallback"
+OPTIONAL_CONFIRMATION_TOPICS = {
+    HEADING_FALLBACK_TOPIC: "源正文没有小标题时，是否允许生成小标题并移除其后的空白段落",
+}
 
 # ---------------------------------------------------------------------------
 # small utilities
@@ -176,6 +181,27 @@ def drop_blank_after_pius1(lines):
             continue
         out.append(line)
     return out
+
+
+def compact_css(text):
+    """Remove empty lines (and trailing whitespace) without changing CSS rules."""
+    text = (text or "").replace("\r\n", "\n").replace("\r", "\n")
+    return "\n".join(line.rstrip() for line in text.split("\n") if line.strip()).strip("\n") + "\n"
+
+
+_XHTML_EXTRA_BLANKS_RE = re.compile(r"(?<=>)[ \t]*\n(?:[ \t]*\n)+([ \t]*)(?=<)")
+
+
+def compact_xhtml_markup(text):
+    """Collapse runs of blank lines between tags to one; never alter text lines."""
+    text = (text or "").replace("\r\n", "\n").replace("\r", "\n")
+    text = _XHTML_EXTRA_BLANKS_RE.sub(lambda m: "\n\n" + m.group(1), text)
+    return text.rstrip("\n") + "\n"
+
+
+def heading_fallback_confirmed(plan):
+    record = (plan.get("confirmations") or {}).get(HEADING_FALLBACK_TOPIC)
+    return isinstance(record, dict) and bool(str(record.get("user_said") or "").strip())
 
 
 def esc_text(s):
@@ -923,10 +949,11 @@ def record_user_confirmations(plan_path, topics, user_said):
     """Record the user's verbatim reply for the topics that reply actually covered."""
     plan_path = Path(plan_path).resolve()
     reply = _user_reply(user_said)
-    unknown = [topic for topic in topics if topic not in USER_CONFIRMATION_TOPICS]
+    allowed_topics = set(USER_CONFIRMATION_TOPICS) | set(OPTIONAL_CONFIRMATION_TOPICS)
+    unknown = [topic for topic in topics if topic not in allowed_topics]
     if unknown or not topics:
         raise PlanError("confirmation topics must be one or more of: "
-                        + ", ".join(USER_CONFIRMATION_TOPICS))
+                        + ", ".join(allowed_topics))
     if "japanese" in topics:
         raise PlanError("use the dedicated japanese command to record the answer and any source path: "
                         "japanese <plan> --user-said \"<the user's actual reply>\" "
@@ -2906,6 +2933,7 @@ def build_from_plan(plan_path, subset_fonts=False):
                     "}\n."
                     "%s{\n    font-family: %s;\n}\n" % (fn, family, fn, family, family))
         auto_font_classes.append({"file": fn, "class": family})
+    css_text = compact_css(css_text)
     files["OEBPS/Styles/style.css"] = css_text.encode("utf-8")
     required_fonts = sorted(set(re.findall(r"\.\./Fonts/([^)\"'\s]+)", css_text)))
     for fn in re.findall(r"url\([^)]*Fonts/([^)]+)\)", css_text):
@@ -3368,8 +3396,16 @@ def build_from_plan(plan_path, subset_fonts=False):
             rendered = render_blocks(blocks, "section", divider_sources)
         # heading fallback: if no heading block was rendered, use the TOC/title label
         has_heading = any(('class="pius1"' in x or 'class="biaoti2"' in x) for x in rendered)
-        if not has_heading and title:
-            rendered.insert(0, '    <p class="pius1">%s</p>' % esc_text(title))
+        if not has_heading:
+            if not heading_fallback_confirmed(plan):
+                raise PlanError(
+                    "Section%03d (%s) has no source pius1/biaoti2 heading. Do not silently "
+                    "insert or merge one: ask the user whether to generate a heading from the "
+                    "title and remove the following blank paragraph. After the user replies, "
+                    "record it with: confirm <plan> %s --user-said \"<user's actual reply>\""
+                    % (idx, title or "(unnamed)", HEADING_FALLBACK_TOPIC))
+            if title:
+                rendered.insert(0, '    <p class="pius1">%s</p>' % esc_text(title))
         rendered = drop_blank_after_pius1(rendered)
         fname = "Section%03d.xhtml" % idx
         body = "  <div>\n" + "\n\n".join(rendered) + "\n  </div>"
@@ -3743,7 +3779,10 @@ def build_from_plan(plan_path, subset_fonts=False):
     files["OEBPS/toc.ncx"] = "\n".join(ncx).encode("utf-8")
 
     for n in sorted(pages):
-        files["OEBPS/Text/" + n] = pages[n]
+        page = pages[n]
+        if isinstance(page, bytes):
+            page = page.decode("utf-8")
+        files["OEBPS/Text/" + n] = compact_xhtml_markup(page)
     for n, b in images.items():
         files["OEBPS/Images/" + n] = b
     for n, b in fonts.items():
@@ -4334,12 +4373,19 @@ def cleanup_workdir(plan_path, user_said=None, dry_run=False):
         raise PlanError("refusing cleanup: the output EPUB changed or differs from the verified file; "
                         "run verify again")
 
-    entries = list(workdir.rglob("*"))
-    file_count = sum(1 for p in entries if p.is_file())
-    total_bytes = sum(p.stat().st_size for p in entries if p.is_file())
+    files = sorted((p.resolve() for p in workdir.rglob("*") if p.is_file()),
+                   key=lambda p: str(p).casefold())
+    file_count = len(files)
+    total_bytes = sum(p.stat().st_size for p in files)
     if dry_run:
         print("CLEANUP DRY RUN: would remove %s (%d files, %d bytes)" %
               (workdir, file_count, total_bytes))
+        print("CLEANUP IMPACT: 删除后无法回溯本目录里的中间产物（plan.json、blocks、候选图、报告、临时字体/CSS 等）；"
+              "如需改版、重建或核对中间步骤，必须重新 inspect 并重新生成。"
+              "已交付的成品 EPUB、原书、用户原字体及其他目录不会被删除。")
+        print("FILES TO DELETE (%d):" % file_count)
+        for item in files:
+            print("  " + str(item))
         return
     reply = _user_reply(user_said)
     print("CLEANUP TARGET (deleting): %s" % workdir)
@@ -4382,7 +4428,8 @@ def main(argv=None):
 
     p = sub.add_parser("confirm", help="record the user's actual reply for the topics it covers")
     p.add_argument("plan")
-    p.add_argument("topics", nargs="+", choices=list(USER_CONFIRMATION_TOPICS))
+    p.add_argument("topics", nargs="+",
+                   choices=list(USER_CONFIRMATION_TOPICS) + list(OPTIONAL_CONFIRMATION_TOPICS))
     p.add_argument("--user-said", required=True, metavar="REPLY",
                    help="the user's actual reply (not your question or a guess)")
 

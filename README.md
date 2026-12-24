@@ -1,15 +1,15 @@
 # epub-maker-skill
 
-用于中文 EPUB 自制与重排的两个 Agent Skill。请只使用你有权处理的 EPUB、字体和图片；仓库不包含书籍或字体。
+面向中文 EPUB 制作的两个 Agent Skill。请只处理你有权使用的 EPUB、图片与字体；仓库不分发任何书籍或字体。
 
-| Skill | 作用 |
+| Skill | 用途 |
 | --- | --- |
-| [`epub-maker`](epub-maker/) | 将已有的中文 EPUB、TXT + 图片散件，或同系列未排版的新卷，按用户自制成品的样式重排。也支持以成品卷为模板，并可选参考日文原档正文样式。 |
-| [`epub-maker-convert`](epub-maker-convert/) | 用 OpenCC 对已有 EPUB 做简转繁、繁转简或台湾/香港用字转换；保留版式、目录链接、图片与字体。默认整份嵌入用户提供的字体，仅显式 `--subset-fonts` 才精简字库。 |
+| [`epub-maker`](epub-maker/) | 把已有的中文 EPUB、TXT＋图片散件，或同系列尚未排版的新卷，按用户自制成品的样式重排。可选对照用户提供的日文原档，逐项确认后调整正文样式。 |
+| [`epub-maker-convert`](epub-maker-convert/) | 使用 OpenCC，在保留版式、目录链接、图片和字体的前提下，对已有 EPUB 做简繁转换。默认整份嵌入用户的原字体，仅显式传入 `--subset-fonts` 时才按用字精简字库。 |
 
 ## 安装
 
-将两个文件夹分别复制到 Agent harness 的 skills 目录；以 DeepSeek Harness 为例：
+把需要的技能文件夹放入 Agent harness 的 skills 目录。以 DeepSeek Harness 为例：
 
 ```text
 ~/.dsh/skills/
@@ -17,23 +17,39 @@
 └── epub-maker-convert/
 ```
 
-Windows 对应 `%USERPROFILE%\.dsh\skills\`。安装后可直接调用 `/epub-maker` 或 `/epub-maker-convert`。
+Windows 上 `~` 对应 `%USERPROFILE%`。安装后可用 `/epub-maker` 或 `/epub-maker-convert` 调用。
 
 ## 依赖
 
 - Python 3。
-- `epub-maker` 核心只用 Python 标准库，默认不需要安装字体处理库。只有显式使用 `--subset-fonts` 时才需要 `fonttools`。
+- `epub-maker` 的核心功能只用 Python 标准库；只有在用户明确要求字体子集化并传入 `--subset-fonts` 时才需要 `fontTools`。
 - `epub-maker-convert` 需要 `opencc-python-reimplemented`：
 
   ```powershell
   python -m pip install -r epub-maker-convert/requirements.txt
   ```
 
-## 说明
+## 模板在哪里
 
-- 两个技能都先读取、检查和确认，再生成新的 EPUB；不覆盖原书，不改写、翻译或润色书稿文字。
-- 详细流程、字段和模板见各技能目录内的 `SKILL.md`、`README.md` 与 `references/`。
-- 测试只使用合成书稿和测试用最小字体，不访问网络；运行方式见各技能的 `README.md`。
+- **兜底样式模板**保存在 [`epub-maker/assets/style.css`](epub-maker/assets/style.css)，在没有用户成品卷 CSS 时作为基础样式。
+- **版式规范与页面骨架模板**保存在 [`epub-maker/references/template.md`](epub-maker/references/template.md)；可填写的字段见 [`epub-maker/references/plan-schema.md`](epub-maker/references/plan-schema.md)。
+- **用户成品卷模板**不固定在仓库里。制作时由用户指定已完成的同系列 EPUB，`use-template` 读取该书的 CSS、目录结构、副封面与固定元素，供新卷沿用。合并后的模板 CSS 写入本次工作目录的 `template-style.css`，来源记录在 `plan.json` 的 `template_clone.css_file` 和 `css_sources`。有成品卷模板时，以它作为成品 CSS 的基础，不再叠加仓库里的兜底样式。
+- 转换技能不使用仓库内的书稿模板；它沿用输入 EPUB 的版式与资源。
+
+## 固定元素在哪里
+
+| 固定元素 | 保存位置 | 处理规则 |
+| --- | --- | --- |
+| 默认样式表 | [`epub-maker/assets/style.css`](epub-maker/assets/style.css) | 仅在没有成品卷模板时作为样式来源；成品中的 CSS 会压缩为紧凑格式。 |
+| 注释图标 | [`epub-maker/assets/Images/note.png`](epub-maker/assets/Images/note.png) | 每本成品书都原样打包到 `OEBPS/Images/note.png`，不更名、不改字节；仅在正文实际引用脚注时显示在页面中。 |
+| 输出空白规则 | [`epub-maker/SKILL.md`](epub-maker/SKILL.md)、[`epub-maker/scripts/epub_restyle.py`](epub-maker/scripts/epub_restyle.py) | CSS 不保留多余空行；成品 XHTML 标签之间只保留一个空行。正文首块必为小标题 `p.pius1` 或 `biaoti2`；源书缺少类似标题时必须先询问用户，不得自行合并段落或编造标题。 |
+| 使用者自己的书稿资源 | 输入 EPUB、字体的 `--fonts-dir`、模板副本等 | 不写入本仓库；制作产物和中间文件放在本次工作目录，不混入技能目录。 |
+
+## 使用要点
+
+1. 两个技能都先检查输入、交付需要确认的清单，收到用户真实回复后再制作或转换；生成新文件，不覆盖原书，不改写、翻译或润色正文。
+2. `epub-maker` 完成后要运行 `verify` 并交付成品 EPUB。随后必须运行 `cleanup --dry-run`，把删除影响和完整待删文件清单一起发给用户；用户同意才删除，否则全部保留。
+3. 具体流程见 [`epub-maker/SKILL.md`](epub-maker/SKILL.md)，使用说明见 [`epub-maker/README.md`](epub-maker/README.md)。简繁转换见 [`epub-maker-convert/SKILL.md`](epub-maker-convert/SKILL.md) 和 [`epub-maker-convert/README.md`](epub-maker-convert/README.md)。
 
 ## 测试
 
@@ -44,3 +60,5 @@ python tests/test_smoke.py
 cd ../epub-maker-convert
 python tests/test_convert.py
 ```
+
+测试只使用合成书稿和最小字体，不访问网络。

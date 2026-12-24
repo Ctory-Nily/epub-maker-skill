@@ -7,6 +7,7 @@ Artifacts are left under test-work/unit-<timestamp>/ (nothing is deleted).
 import json
 import importlib.util
 import html
+import re
 import shutil
 import string
 import subprocess
@@ -470,8 +471,18 @@ def test_epub_mode():
         assert z.read("OEBPS/Images/note.png") == (ROOT / "assets" / "Images" / "note.png").read_bytes()
         assert report["pages"].index("Divider001.xhtml") == report["pages"].index("Section001.xhtml") - 1
         css = z.read("OEBPS/Styles/style.css")
-        assert css.startswith((ROOT / "assets" / "style.css").read_bytes().rstrip(b"\r\n"))
-        assert ".book-title { color: #123456; }" in css.decode("utf-8")
+        css_text = css.decode("utf-8")
+        # v10: the bundled stylesheet is still the source for non-template
+        # books, but the delivered CSS is compact (no blank lines).
+        base_text = (ROOT / "assets" / "style.css").read_text(encoding="utf-8")
+        expected_base = "\n".join(line.rstrip() for line in base_text.splitlines() if line.strip())
+        assert css_text.startswith(expected_base)
+        assert "\n\n" not in css_text and "" not in [line.strip() for line in css_text.splitlines()]
+        assert ".book-title { color: #123456; }" in css_text
+        for xname in names:
+            if xname.endswith(".xhtml"):
+                xtext = z.read(xname).decode("utf-8")
+                assert not re.search(r"\n[ \t]*\n[ \t]*\n", xtext), xname
         assert '<style' not in z.read("OEBPS/Text/title.xhtml").decode("utf-8")
         assert 'style="' not in z.read("OEBPS/Text/title.xhtml").decode("utf-8")
         assert z.read("OEBPS/Images/co1.jpg") == PSEUDO_JPEG + b"-color1"
@@ -1020,8 +1031,12 @@ def test_template_clone_mode():
 
     # Cleanup needs an explicit reply, a PASS record matching the current
     # output bytes, and a marked work directory; otherwise it refuses.
+    before_cleanup = sorted(str(p.resolve()) for p in plan_path.parent.rglob("*") if p.is_file())
     r = run("cleanup", plan_path, "--dry-run")
     assert r.returncode == 0 and "CLEANUP DRY RUN" in r.stdout and out.exists(), r.stderr
+    assert "无法回溯" in r.stdout and "FILES TO DELETE (%d):" % len(before_cleanup) in r.stdout, r.stdout
+    missing_from_preview = [p for p in before_cleanup if p not in r.stdout]
+    assert not missing_from_preview, "dry-run must list every file slated for deletion: %r" % missing_from_preview
     r = run("cleanup", plan_path)
     assert r.returncode != 0 and "actual reply" in r.stderr.lower() and out.exists()
     original = built.read_bytes()
@@ -1033,6 +1048,7 @@ def test_template_clone_mode():
     unrelated.mkdir()
     r = run("cleanup", unrelated / "plan.json", "--dry-run")
     assert r.returncode != 0 and "refusing cleanup" in r.stderr.lower()
+    # A new run's --user-said still has to be given the actual agreeing reply.
     r = run("cleanup", plan_path, "--user-said", USER_REPLY)
     assert r.returncode == 0 and "CLEANED:" in r.stdout, r.stderr
     assert not out.exists() and built.exists(), "cleanup must remove only the work directory"
@@ -1110,8 +1126,24 @@ def test_illustrated_contents_lead():
     print("ILLUSTRATED CONTENTS LEAD TEST: PASS")
 
 
+def check_v10_formatting_and_gate():
+    mod = load_restyle_module()
+    css = "a {\n    color: red;\n\n\n}\n\n"
+    assert mod.compact_css(css) == "a {\n    color: red;\n}\n"
+    dirty = '<div>\n    <p>甲　乙</p>\n\n\n\n    <p><br /></p>\n</div>'
+    clean = mod.compact_xhtml_markup(dirty)
+    assert clean == '<div>\n    <p>甲　乙</p>\n\n    <p><br /></p>\n</div>\n'
+    assert "甲　乙" in clean
+    assert mod.heading_fallback_confirmed({"confirmations": {}}) is False
+    assert mod.heading_fallback_confirmed(
+        {"confirmations": {"heading_fallback": {"user_said": "可以由目录标题生成"}}}
+    ) is True
+    print("V10 WHITESPACE AND HEADING GATE TEST: PASS")
+
+
 if __name__ == "__main__":
     check_name_patterns()
+    check_v10_formatting_and_gate()
     test_epub_mode()
     test_illustrated_contents_lead()
     test_loose_mode()

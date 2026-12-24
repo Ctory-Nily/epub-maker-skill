@@ -7,6 +7,25 @@ description: Use when 用户要把一本中文 EPUB、TXT + 图片散件或同�
 
 把已有的中文书稿（整本 EPUB，或 TXT + 图片 + 字体散件）换成用户做好的固定模板，产出可阅读的 EPUB。**这是排版工作，不是编辑工作。**
 
+## 执行顺序（每次强制）
+
+每次使用本 skill，都必须从第 1 步开始，按编号顺序执行到最后一步。不得跳步、倒序、把多个步骤合并为一次操作，也不得只凭印象直接跳到构建。每完成一步，先用一句话向用户汇报本步做了什么、得到什么结果，再进入下一步；遇到要求确认的步骤必须停下等用户真实回复。
+
+1. 判断输入类型，运行 `inspect-epub` 或 `inspect-loose`，只生成草案与报告。
+2. 阅读 `report.md`、`plan.json`，实际打开候选图；核对页面、图片、简介、目录、字体、日文原档与是否存在无小标题的正文节。
+3. 汇总全部待确认项，先问日文原档，再逐项问页面、图片、副封面、字体、简介/目录、额外图片；源书没有类似小标题时同时问 `heading_fallback`。发出问题后结束本轮。
+4. 等用户实际回复；逐项运行 `confirm`（没有小标题时按回复运行 `confirm ... heading_fallback`），只记录用户真实回答。
+5. 按确认结果写 `plan.json`、`blocks/*.json` 和制作信息/简介；只排版，不改书稿文字。
+6. 需要沿用成品卷版式时，运行 `use-template` 并在同一轮核对合并后的 CSS、title、contents、额外图片与字体；有多个模板卷只看用户指定的那一卷。
+7. 制作副封面：先问是否采用模板样式、只改文字并问清模板字段；记录 `template-title` 后写 `title.xhtml`（或由模板带入并核对）。
+8. 确认命名、存放目录和完整输出路径：先 `name --dir`，等用户回复，再 `name --user-said`。
+9. 运行 `build`；若因缺确认、无小标题、缺字体、额外图片未确认等被拒绝，回到第 3/4 步向用户提问，不得绕过。
+10. 运行 `verify`，逐项核对 `build-report.json`、成品 XHTML/CSS/图片/字体；按需修复后重建、复验。
+11. 交付成品 EPUB 和说明（未用图、字体状态、空白清理结果、验证结论）。
+12. 运行 `cleanup --dry-run`，把影响说明和完整文件清单发给用户并等待回复；同意才按回复清理，不同意则全部保留。未完成第 11 步不得询问清理。
+
+下文按步骤编号展开具体要求；编号与上面的执行顺序一一对应，不得因为某步看起来简单就省略。
+
 ## 铁律
 
 1. **正文不改写。** 原文的段落、顺序、字、标点、原有行内标记原样搬运，只更换 XHTML 外壳、class、模板空白和模板要求的标签结构。允许的例外只有第 10 条（用户提供日文原档、逐项确认后的样式标签/class）和第 13 条（正文与后记的固定排版清洁）；仍然不改中文用字、不改读法、不补字、不删减、不润色、不重排句子。
@@ -19,7 +38,7 @@ description: Use when 用户要把一本中文 EPUB、TXT + 图片散件或同�
 8. **固定页面按内容认，不按源文件名认。** 页面写着“制作信息/制作人员”就是制作信息，输出固定 `Text/message.xhtml`；页面是“简介”就是简介，输出固定 `Text/summary.xhtml`。一本书通常各只有一个；有多个疑似页面时让用户选。内容只做原文重排，不改写、不删段。
 10. **样式提议逐项确认，文字不动。** 日文原档只提供样式依据；支持的提议类型只有 `linebreak`（句中 `<br/>`）、`bold`（`span.bold`）、`superscript`（`sup`）、`uppercase`（`span.upper`，CSS 大写显示，原文仍保留大小写）。每个提议必须对应到确切中文正文位置、说明日文依据，并经用户逐项批准；不允许直接改稿或自动应用。ruby、纵中横 tcy、强调点等不属于这四种，不自动转嫁，不新增注释文字或翻译。
 11. **图片角色先让用户确认。** 彩色图通常是彩页（写入 `illustrations`，一页一张 `illusN.xhtml`）；带“第几章”“标题”等字样的黑白图通常是文章之间的隔页（写入 `dividers`，单独生成 `DividerNNN.xhtml`，**绝不能合并进正文**）；其余才是正文插图或不用。拿不准必须问，不能凭文件名或位置替用户判断。
-12. **正文页命名与空白。** `Section000.xhtml` 一般是序章、`Section001.xhtml` 一般是第一章，按正文顺序连续编号，最后一个通常是终章；确认报告里的章节。生成的正文 XHTML 中，每个块级标签之间保留一个空行（`\n\n`），方便检查。
+12. **正文页命名与空白（v10）。** `Section000.xhtml` 一般是序章、`Section001.xhtml` 一般是第一章，按正文顺序连续编号，最后一个通常是终章；确认报告里的章节。最终成品中 `style.css` 必须紧凑，无多余空行；所有 XHTML 任意两标签之间**只保留一个空行**（`\n\n`），不得出现三个或更多连续换行。压缩空白只裁掉标签外的多余空行/行尾空格，不改变标签、属性、文字内容或文字内部全半角空格。
 13. **正文与后记的固定机械清洁（v8）。** 只对生成的 `Section*.xhtml` 正文与 `Postscript.xhtml`（不动 `Ebook.xhtml`、简介、制作信息等）执行，且不依赖用户口头同意：
     - 每个正文段落及后记段落开头的 `　`（U+3000）全部去掉；句子中间出现的 `　` 改为普通半角空格。装饰用的 `＊　＊　＊` 分隔符整块保留，不改符号、不改空格。
     - 正文与后记中用于排版的 `<span …>…</span>` 外层标签去掉，只保留标签里面的文字与已有内容，不丢弃也不改写文字。
@@ -28,6 +47,7 @@ description: Use when 用户要把一本中文 EPUB、TXT + 图片散件或同�
     - 正文图片块之后若源文紧接着已有空行段（`<p><br /></p>`，含 `<br/>` 写法），不再自动补第二个空行；没有时才按模板补一个。章节末尾仍不补。
     - 这些清洁是机械的「只删空格/去外层 span/换半角字母数字/去重复空行」，不得顺手改错别字、润色、改写句子或增删内容；`verify` 也按同一规范核对文字保持。
 14. **字体默认整份嵌入（v9）；简介/目录也做机械清洁。** 用户提供原字体并经确认槽位后，默认把完整原字体按槽位改名/复制进成品，不删字形、不要求 `fontTools`、不缺字拒绝。只有用户明确要求并传 `--subset-fonts` 时才子集化；缺字或失败把原始报错反馈用户。`summary.xhtml` 和 `contents.xhtml` 只对显示文字节点执行去掉段首全角空格、句内全角空格改半角、全角数字/拉丁字母改 ASCII（模板克隆的目录 class/style、标签、链接目标不变）。空行只清 `p.pius1` 后紧邻的空行段，**`biaoti2` 后的空行保持原样**。
+15. **输出空白与无标题正文（v10）。** `build` 在打包前对所有页面执行 `compact_xhtml_markup`，对成品 `style.css` 执行 `compact_css`：前者把标签间多余空行压成恰好一个空行（`\n\n`），后者删除空行与行尾空白；源文字不被修改。正文 `Section*.xhtml` 的第一个正文块应该是 `p.pius1` 或 `biaoti2` 开头的小标题，`body` 后直接进入标题块，不插入凭空的 `<p><br /></p>` 空段。如果源书没有类似小标题的内容，**不得自行用章节名补标题，也不得合并段落**：必须先向用户说明哪一节缺少标题，问清是否允许用已确认的目录标题生成 `p.pius1` 并移除其后的空行段；收到真实回复后用 `confirm <plan> heading_fallback --user-said "<用户原话>"` 记录。用户不同意则不生成标题，保留原结构并继续按用户指定方案处理；`build` 缺少该确认会拒绝。
 
 ## 确认闸门（强制，先于任何编辑）
 
@@ -41,7 +61,7 @@ description: Use when 用户要把一本中文 EPUB、TXT + 图片散件或同�
    python scripts/epub_restyle.py confirm "<work>/plan.json" pages images extras naming --user-said "<用户实际回复原话>"
    ```
 
-   只答了部分事项就只传对应的项（可用项：`pages`、`images`、`extras`、`naming`）；其余保持 `null`，继续问并停下。**绝不能把你的提问、自己的建议、猜测或编造的“用户同意”写进 `--user-said`。** 用户明确授权你决定的事项，才把授权原话记录到对应项。
+   只答了部分事项就只传对应的项（可用项：`pages`、`images`、`extras`、`naming`）；其余保持 `null`，继续问并停下。**绝不能把你的提问、自己的建议、猜测或编造的“用户同意”写进 `--user-said`。** 用户明确授权你决定的事项，才把授权原话记录到对应项。若确认清单或 `build` 预检指出某一节没有源 `pius1`/`biaoti2` 标题，必须单独问“是否允许用该节目录标题生成小标题并移除后面空段”；得到真实回复后运行 `confirm "<work>/plan.json" heading_fallback --user-said "<用户原话>"`，不得静默生成或合并段落。
 4. 页面/图片/特典确认后，再按回复修改 `plan.json`、制作副封面。`build` 缺少任何确认都会拒绝；不要手动改 `confirmations`、`output_confirmed` 或校验代码绕过，也不要把“已运行 `name --dir`”当作确认。
 5. 文件名与路径是**再一次独立确认**：运行 `name --dir` 只是给候选。把 `FILENAME:`/`OUTPUT:` 原样发给用户后再次结束本轮；收到实际回复后才运行 `name --user-said "<用户实际回复原话>"`。改目录、命名选项或卷号后要重新预览、重新等回复。
 
@@ -49,6 +69,7 @@ description: Use when 用户要把一本中文 EPUB、TXT + 图片散件或同�
 
 - `scripts/epub_restyle.py`：`inspect-epub`、`inspect-loose`、`confirm`、`name`、`build`、`verify`、`cleanup`，以及可选的 `japanese`、`inspect-japanese`、`style-edits`、`confirm-style`；另有 `use-template`、`template-title`、`template-font`。核心只用 Python 标准库。`build` 默认把用户提供的槽位字体的完整原文件嵌入成品（不调用 `pyftsubset`、不删字形、不需要 `fontTools`）；只有显式传 `--subset-fonts` 才做子集化，此时缺字、字体损坏或子集化失败会报原始错误并停止构建。
 - `assets/style.css`：末带 `.upper` 的兜底模板（仅在没有成品模板 CSS 时使用）。普通书的新增样式写到 `extra_css`，构建时追加到成品副本。用成品卷作模板时，成品卷自己的全部 CSS 按 manifest/引用顺序合并到 `template_clone.css_file`，**这份模板 CSS 就是成品 `OEBPS/Styles/style.css` 的唯一基础**，不再叠内附加 `assets/style.css`；模板多 CSS 内部冲突按文件顺序后写优先（尽量以模板为准），本书 `extra_css` 最后追加。`assets/Images/note.png` 每本必带、原名原字节不改；源书或成品卷中其他用途不明的小图（如 `item.png`）逐项向用户确认是否保留。
+- `assets/style.css` 在成品中会压缩成紧凑 CSS（去空行）；各生成 XHTML 会去掉标签间多余空行，只保留一个空行（`\n\n`）。
 - `references/template.md`：成品页面、目录、脚注和副封面制作指南。
 - `references/plan-schema.md`：`plan.json` 字段、散件 `blocks/*.json` 的格式。
 
@@ -229,23 +250,29 @@ python scripts/epub_restyle.py verify "<work>/plan.json"
 
 给出成品 `.epub` 的路径；列出实际生成的页面/彩插/封面、被 `omit` 或仍为空白的页、用户提供的字体与嵌入结果（是否完整嵌入或显式执行了子集化）、哪些章节目录从隔页开始、未用的源文本页、`unused_images`（明确提醒哪些图片没被用上、没打进成品），以及 `verify` 的结果与源文本比对结论。不要在没有字体证据时声称“字体就是某款”。
 
-### 7. 收尾清理工作目录（先问清楚）
+### 7. 交付后必须询问是否清理工作目录
 
-`inspect-*` 在工作目录里写了 `.epub-maker-workdir.json`；`verify` 每次会把本次结果写到工作目录的 `verify-report.json`（`status`、输出 EPUB 的绝对路径、SHA-256、字节数）。工作目录里可能有很多中间图、临时 CSS 和测试草稿，可以问用户要不要删。
+制作或修改 EPUB 完成并通过 `verify` 后，必须执行以下清理确认流程，不得省略、不得把询问合并到其他问题里，也不得先删除再问：
 
-先运行 dry-run，把**绝对路径、文件数、占用空间**发给用户：
+1. **生成清单。** 在工作目录运行：
 
-```powershell
-python scripts/epub_restyle.py cleanup "<work>/plan.json" --dry-run
-```
+   ```powershell
+   python scripts/epub_restyle.py cleanup "<work>/plan.json" --dry-run
+   ```
 
-用户明确同意删除这个工作目录后，把原话交给脚本：
+   脚本会输出 `CLEANUP DRY RUN`、`CLEANUP IMPACT` 和 `FILES TO DELETE (N):`。其中每一行都是将要删除的文件的完整绝对路径。
+2. **把三项信息一起发给用户。** 把 `CLEANUP IMPACT` 的影响说明原文、`FILES TO DELETE (N):` 及**其后逐个列出的全部文件路径**一起发给用户，并明确问：“是否删除以上列出的全部临时文件？”影响至少包括：删除后无法回溯本工作目录里的中间产物（`plan.json`、`blocks`、候选图、报告、临时字体/CSS 等），以后如需改版或重建必须重新 `inspect`、重新生成；已交付的成品 EPUB、原书、用户原字体和其他目录不受影响。**不得只报文件数量、总大小或目录名。**
+3. **停下等回复。** 发出清单后结束本轮，等待用户真实回复；不得自行代表用户同意，也不得在未回复时删除。
+4. **按回复执行。**
+   - 用户明确**同意**删除清单中的全部文件：把用户原话作为 `--user-said` 交给脚本，由脚本校验并删除整个工作目录：
 
-```powershell
-python scripts/epub_restyle.py cleanup "<work>/plan.json" --user-said "<用户实际同意删除的原话>"
-```
+     ```powershell
+     python scripts/epub_restyle.py cleanup "<work>/plan.json" --user-said "<用户实际同意删除的原话>"
+     ```
 
-`cleanup` 只删 `inspect-*` 标记过的工作目录：它拒绝未标记目录，拒绝删除目录内的成品 EPUB，要求 `verify-report.json` 的 `status=PASS`、输出路径与当前 `plan.json` 相同、记录里的 SHA-256 仍等于当前成品（成品被改过或重跑过 `verify` 失败时会拒绝）；没有 `--dry-run` 时必须有真实的 `--user-said`。它只删除工作目录，保留原书、成品 EPUB 和其他目录。删除前最后确认打印出来的 `CLEANUP TARGET` 就是用户同意删的那个绝对路径；不要自己代填用户回复，不要用别的命令删未获同意的文件。
+   - 用户**不同意**、只同意保留部分，或回复意思不明确：**不删除任何文件**，保留清单中的所有内容。部分同意如何处理应由用户明确说明；未明确前按“不删除”处理。
+
+`inspect-*` 会在工作目录写 `.epub-maker-workdir.json`，`verify` 会写 `verify-report.json`（`status`、成品绝对路径、SHA-256、字节数）。`cleanup` 只删 `inspect-*` 标记过的工作目录，拒绝未标记目录、成品位于目录内、`verify-report.json` 非 `PASS`、成品路径或 SHA-256 与验证记录不符的情况；删除时必须有真实的 `--user-said`。它只删除工作目录，保留原书、成品 EPUB、用户原字体和其他目录。删除前核对 `CLEANUP TARGET` 就是用户同意删除的绝对路径；不得用其他命令删除未获同意的文件。
 
 ## 不要做的事
 

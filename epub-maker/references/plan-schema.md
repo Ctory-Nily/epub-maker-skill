@@ -196,4 +196,4 @@ loose 模式（build 从 blocks 文件读取）：
 - 不要手改 `confirmations`、`output`、`output_dir`、`output_confirmed`、`output_confirmation` 来绕过确认；不要自己给成品起名、代答确认清单或擅自选存放目录。未确认时 `build` 会打印 `BUILD REFUSED` 并返回非零。
 - `verify` 比较正文用去空白的 canonical 文本（排版空白不算文字差异）；内容或段落词的差异会报 `TEXT CHANGED` / `TEXT MISMATCH`。不要通过修改校验或源文来消除报错。
 - `verify` 成功时在工作目录写 `verify-report.json`（含 `status`、输出 EPUB 的绝对路径、SHA-256、字节数）；之后成品被修改或重新验证失败，旧报告不能作为清理凭据。`inspect-epub` / `inspect-loose` 还在工作目录写 `.epub-maker-workdir.json`，供 `cleanup` 识别由本工具创建的目录。
-- `cleanup <plan.json> --dry-run` 只报告工作目录绝对路径、文件数、占用空间，不删任何东西。问用户是否同意删除并把原话传给 `cleanup <plan.json> --user-said "<用户原话>"` 才会清理。它拒绝未带标记的目录、工作目录内含成品、缺失/非 PASS 验证报告、输出路径不符或成品哈希与已验证值不同；原书、成品与工作目录之外的文件不受影响。清理后工作目录内的 `plan.json`/`blocks/`/图片等中间产物都会消失，成品仍在原输出路径。
+- `cleanup <plan.json> --dry-run` 不删任何东西；它打印工作目录绝对路径、文件数、占用空间、`CLEANUP IMPACT` 删除影响，并在 `FILES TO DELETE (N):` 后逐个列出所有待删文件的完整绝对路径。制作或修改 EPUB 完成后，必须把删除影响和完整文件清单一起发给用户，并暂停等待真实回复。仅用户明确同意删除清单中的全部文件时，才把用户原话传给 `cleanup <plan.json> --user-said "<用户原话>"`；不同意、只同意保留部分或未回复时保留全部文件，不执行删除。它拒绝未带标记的目录、工作目录内含成品、缺失/非 PASS 验证报告、输出路径不符或成品哈希与已验证值不同；原书、成品、用户原字体与工作目录之外的文件不受影响。清理后工作目录内的 `plan.json`/`blocks/`/图片等中间产物都会消失，成品仍在原输出路径。
