@@ -4,7 +4,15 @@
 
 **只换版式，不改写书稿文字。** 不翻译、不润色、不补写、不凭空生成后记/特典；不主动读取/对照日文原版。源书自身已有的脚注、星号分隔、正文插图等排版标记会按模板重排。正文与后记另有固定的机械排版清洁（见 v8）；日文样式建议在用户明确提供原档后只读对照其**正文样式**，逐项提议换行、加粗、上标、大写，每一处都必须用户确认。
 
-## v10 最新调整
+## v12 最新调整
+
+- **小标题去重**：用户确认 `heading_fallback` 后，先看本节开头几段；若已有一段文字与标题完全相同，把该段改成唯一的 `p.pius1`，不再生成第二个标题。
+- **段首空白**：正文/后记只去掉 `<p>` 开头的半/全角空白，句中与句尾的 `　` 保留。
+- **隔页编号跟随后面的 Section**：第 0 个 Section 前叫 `Divider001.xhtml`，否则叫 `DividerNNN.xhtml` 且 NNN = 后面 Section 的编号。文末隔页无后继编号，必须让用户确认命名并记录 `trailing_divider_naming`。
+- **元数据**：`dc:publisher` 必须向用户确认（有模板时询问是否沿用模板）；`naming.script=繁` 时 `dc:language=zh-TW`，`简` 时为 `zh-CN`。`dc:title`/NCX 标题使用 `大标题 序号 小标题`（无小标题则 `大标题 序号`）；数字序号在文件名/OPF/NCX/目录至少两位，title 副封面上的卷号不补零，罗马序号保持原样。
+- **文件名**：`[作者] 大标题 序号 小标题 [自制] [简/繁] (台版/日翻) -DSH制作.epub`（无小标题时省略；只有 `bonus:true` 才追加 `[追加特典]`），不再拼 `~label`。模糊的作者/卷号/小标题向用户确认。
+
+## v10 调整
 
 - **每次严格按 `SKILL.md` 顶部 12 步顺序执行。** 不得跳步、合并步骤或直接跳到构建；每步向用户简报结果，需确认就停下等真实回复。清理询问固定为最后一步，必须说明删除影响，并给出整个工作目录的通配符提示（如 `<work>\*`）。
 - **空白规范。** 成品 `style.css` 无多余空行；所有成品 XHTML 任意两标签之间至多一个空行（`\n\n`）。只折叠标签外部空白，不改标签、属性或文字内容。
@@ -19,7 +27,7 @@
 
 ## v8 调整
 
-- **正文与后记的固定机械清洁**：只动 `Section*.xhtml` 与 `Postscript.xhtml`，不动 `Ebook.xhtml`、简介、制作信息等。段落/后记开头的全角空格 `　`（U+3000）全部去掉，句子中间的全角空格改为半角空格；装饰用 `＊　＊　＊` 分隔符整块保留。排版 `<span>` 外层去掉但保留其中全部文字。全角数字 `０-９` 改为 ASCII 数字，全角拉丁字母 `Ａ-Ｚａ-ｚ` 改为 ASCII 字母（中文标点保留）。章标题 `p.pius1` 后不留 `<p><br /></p>`。图片后若已有空行段（`<p><br /></p>` 或 `<br/>` 写法）就不再补第二个，没有时仍补一个，章节末尾仍不补。
+- **正文与后记的固定机械清洁**：只动 `Section*.xhtml` 与 `Postscript.xhtml`，不动 `Ebook.xhtml`、简介、制作信息等。段落/后记开头的空白（含全角 `　` U+3000）去掉，**句中与句尾的全角空格保留（v12）**；装饰用 `＊　＊　＊` 分隔符整块保留。排版 `<span>` 外层去掉但保留其中全部文字。全角数字 `０-９` 改为 ASCII 数字，全角拉丁字母 `Ａ-Ｚａ-ｚ` 改为 ASCII 字母（中文标点保留）。章标题 `p.pius1` 后不留 `<p><br /></p>`。图片后若已有空行段（`<p><br /></p>` 或 `<br/>` 写法）就不再补第二个，没有时仍补一个，章节末尾仍不补。
 - **验证同步**：`verify` 对正文与后记的比较使用同一规范化后的文字；被明确排除的 `Ebook.xhtml` 等不参与清洗。这些是确定的机械规则，不是润色或改写。
 
 ## v4 新增
@@ -69,7 +77,7 @@ python scripts/epub_convert.py "成品.epub" --config s2t --fonts-dir "convert-w
 - **正文插图**：图片独占块 `<div class="illus duokan-image-single"><img alt="NNN" src="../Images/NNN.jpg"/></div>`，后面还有正文时留一个 `<p><br /></p>`；在章节最底部时不补空行。
 - **源书已有的脚注**：转成模板脚注标记（`a.duokan-footnote` → 固定 `note.png` 图标、`aside[epub:type=footnote]` → `ol.duokan-footnote-content`/`li.duokan-footnote-item`）。每页独立编号；同一条 note 被多次引用时引用锚点 id 仍各自唯一；不新增源书没有的注释。
 - **字体处理**：用户提供字体。v9 起默认整份嵌入 `titleN.ttf`、`illusN.ttf` 等，只写成品副本、不改原字体；只有用户明确要求时才用 `--subset-fonts` 子集化，具体见 v9。不自动识别、选择或下载字体，必须由用户提供原件；可让用户用 LikeFont（https://www.likefont.com/ ）识别、超级字体整合包 XZ 查找。两处都不保证匹配或授权准确。
-- **元数据补齐**：按已确认的 `naming` 统一设置输出元数据：`title` 为书名+卷号、`creator`/`creators` 为作者、`language=zh-CN`、`subjects=["轻小说"]`、`rights="制作者：DSH"`；源书的 `source`/`description`/`date`/`publisher` 等保留。
+- **元数据补齐**：按已确认的 `naming` 统一设置输出元数据：`title` 为书名+卷号（含小标题）、`creator`/`creators` 为作者、`language` 按简繁确认写 `zh-CN`/`zh-TW`、`subjects=["轻小说"]`、`rights="制作者：DSH"`；`publisher` 必须单独向用户确认，源书其余 `source`/`description`/`date` 等保留。
 - **每本书增量 CSS**：新增 `extra_css`（别名 `title_css`），build 追加到成品 `OEBPS/Styles/style.css` 末尾，不修改原 `assets/style.css`。副封面必须用 class，禁止 inline `style=`/`<style>`。
 - **制作信息/简介**：按内容识别（制作信息 → `message.xhtml`，简介 → `summary.xhtml`），制作信息按模板分段、保留可点 `<a>`、不写书名；简介不改文字。这些与旧版一致，文档已补充。
 
@@ -152,7 +160,7 @@ python scripts/epub_restyle.py cleanup "<work>/plan.json" --user-said "<用户�
 
 构建产出到 `plan.json` 的 `output`（用户确认过的目录+文件名）、EPUB2 风格的内容包、`toc.ncx`、`contents.xhtml`。**最终交付必须是这个打包好的 `.epub` 文件**（不是散开的 XHTML 文件夹）。除模板固定必带的 `note.png` 外，只打包最终页面实际引用到的源书/用户图片；源书/成品多出来的小图（`extra_images`）必须逐张让用户确认是否保留，没被用到的图片不进入成品，脚本会在 `build-report.json` 的 `unused_images` 和终端 `UNUSED IMAGES` 中列出，必须提醒用户哪些没用上。
 
-构建完后查 `build-report.json`：`blank_pages`、`fonts_missing`、`font_warnings`、`packaged_images`、`unused_images`、`dividers`（含 `starts_chapter`）、`font_subsetting`（默认 `mode="full"`/`enabled=false`/`kept_full`；显式 `--subset-fonts` 时为 `subsetted`/`missing_chars`/`characters_by_font`）、`fonts_embedded`、`fonts_required_by_css`、`font_classes_added`、`style_edits_applied`、`style_edits_rejected`、`metadata`、`extra_images`、`template_css`、`template_title`、`notes`、`blank_whitespace`（空白压缩结果）、`heading_fallback`（自动补的小标题与确认状态）、`heading_fallback_confirmed`。`VERIFY: PASS` 会核对 EPUB 容器结构、manifest/spine、内部链接、脚注锚点与回链、固定 `note.png`、隔页顺序、源图片字节、字体引用以及正文与脚注文字一致性（去除已确认样式标签/空白后比对）。v4/v5/v7/v8/v9/v10 的日文样式确认、可扩展 `titleN`/`illusN` 字体、默认完整字体嵌入、显式 `--subset-fonts`、模板 CSS 唯一样式来源与合并顺序、title 询问、目录原 class/style 保留与链接重写、额外图片确认、简介/目录机械清洁、仅 `pius1` 后清空行而保留 `biaoti2` 后空行、逐项确认、文字保持、CSS/XHTML 空白压缩及无标题正文必须用户确认由 `tests/test_smoke.py` 的独立断言检查，也要自己核对 build-report 或成品。
+构建完后查 `build-report.json`：`blank_pages`、`fonts_missing`、`font_warnings`、`packaged_images`、`unused_images`、`dividers`（含 `starts_chapter`）、`font_subsetting`（默认 `mode="full"`/`enabled=false`/`kept_full`；显式 `--subset-fonts` 时为 `subsetted`/`missing_chars`/`characters_by_font`）、`fonts_embedded`、`fonts_required_by_css`、`font_classes_added`、`style_edits_applied`、`style_edits_rejected`、`metadata`、`extra_images`、`template_css`、`template_title`、`notes`、`blank_whitespace`（空白压缩结果）、`heading_fallback`（自动补的小标题与确认状态）、`heading_fallback_confirmed`。`VERIFY: PASS` 会核对 EPUB 容器结构、manifest/spine、内部链接、脚注锚点与回链、固定 `note.png`、隔页顺序、源图片字节、字体引用以及正文与脚注文字一致性（去除已确认样式标签/空白后比对）。v4/v5/v7/v8/v9/v10/v12 的日文样式确认、可扩展 `titleN`/`illusN` 字体、默认完整字体嵌入、显式 `--subset-fonts`、模板 CSS 唯一样式来源与合并顺序、title 询问、目录原 class/style 保留与链接重写、额外图片确认、简介/目录机械清洁、仅段首空白的保留规则、小标题去重、隔页编号与文末隔页确认、publisher 确认、简繁 language、文件名/标题序号规范由 `tests/test_smoke.py` 的独立断言检查，也要自己核对 build-report 或成品。
 
 每次制作或修改 EPUB 完成后，都必须先运行 `cleanup <work>/plan.json --dry-run`，把打印的 `CLEANUP IMPACT` 和 `CLEANUP TARGET: <work>\*` 一起发给用户，说明删除后无法回溯 `plan.json`、`blocks`、候选图、报告、临时字体/CSS 等中间产物，如需改版或重建须重新 `inspect`；成品 EPUB、原书、用户原字体和其他目录不受影响。然后暂停等用户真实回复：明确同意才运行 `cleanup <work>/plan.json --user-said "<用户实际同意删除的原话>"`；不同意、只同意保留部分或意思不明时，保留全部文件、不做删除。脚本拒绝删除没有 `inspect-*` 标记的目录、把成品放在工作目录内部的输出、`verify-report.json` 不是 PASS、输出路径不符或成品哈希与已验证值不一致的情况，也不会碰原书和其他目录。不要把 `--user-said` 写成 agent 自己的建议。
 

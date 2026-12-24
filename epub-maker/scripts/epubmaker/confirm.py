@@ -109,6 +109,26 @@ def _filename_part(value, field):
         raise PlanError("naming.%s is empty after removing characters not allowed in filenames" % field)
     return s
 
+def format_volume(value):
+    """Return the padded Arabic / canonical Roman volume marker."""
+    raw = unicodedata.normalize("NFKC", str(value or "").strip())
+    if re.fullmatch(r"\d{1,4}", raw):
+        n = int(raw)
+        return "%02d" % n if n < 100 else str(n)
+    if re.fullmatch(r"[IVXLCDM]+", raw, re.I):
+        return raw.upper()
+    raise PlanError("naming.volume must be digits or a Roman numeral, e.g. 03 or IV")
+
+
+def _title_with_volume(naming, title, volume):
+    """Join title and volume; after sentence punctuation no extra space is inserted."""
+    if not volume:
+        return title
+    compact = naming.get("compact_volume")
+    if compact is None:
+        compact = title.endswith(("！", "!", "？", "?", "。", "」", "』", "）", ")"))
+    return title + volume if compact else title + " " + volume
+
 def compose_epub_filename(naming):
     """Compose the confirmed naming pattern and append the -DSH制作 suffix."""
     if not isinstance(naming, dict):
@@ -125,26 +145,25 @@ def compose_epub_filename(naming):
         raise PlanError("naming.edition must be 日翻 or 台版")
     if script not in ("简", "繁"):
         raise PlanError("naming.script must be 简 or 繁")
-    volume_raw = unicodedata.normalize("NFKC", str(naming["volume"]).strip())
-    if not re.fullmatch(r"\d{1,4}", volume_raw):
-        raise PlanError("naming.volume must be digits, e.g. 03")
-    volume = "%02d" % int(volume_raw) if int(volume_raw) < 100 else str(int(volume_raw))
+    volume = format_volume(naming["volume"])
     label_raw = str(naming.get("label") or "").strip()
     self_made = naming["self_made"]
     if not self_made and label_raw:
         raise PlanError("naming.label must be empty when self_made is false")
     author = _filename_part(_strip_wrapping_brackets(naming["author"]), "author")
     title = _filename_part(naming["title"], "title")
+    subtitle = str(naming.get("subtitle") or "").strip()
+    subtitle = " " + _filename_part(subtitle, "subtitle") if subtitle else ""
+    # A title ending in punctuation places the volume directly after it
+    # (for example "大騷動！13"); compact_volume can override either way.
+    title_volume = _title_with_volume(naming, title, volume)
     bonus = "[追加特典]" if naming["bonus"] else ""
+    # v12: 文件名固定为 [作者] 大标题 序号 小标题 [自制] [简/繁] (版源) [追加特典] -DSH制作.epub。
+    # label 仍保留在命名记录里供参考，但不再拼在版源后（旧技能会生成 "(台版~天使)"）。
     if self_made:
-        if label_raw:
-            label = _filename_part(label_raw, "label")
-            result = "[%s] %s %s [自制] [%s] (%s~%s) %s" % (author, title, volume, script, edition, label, bonus)
-        else:
-            # The user may ask for the [自制] mark without a source label.
-            result = "[%s] %s %s [自制] [%s] (%s) %s" % (author, title, volume, script, edition, bonus)
+        result = "[%s] %s%s [自制] [%s] (%s) %s" % (author, title_volume, subtitle, script, edition, bonus)
     else:
-        result = "[%s] %s %s [%s] (%s) %s" % (author, title, volume, script, edition, bonus)
+        result = "[%s] %s%s [%s] (%s) %s" % (author, title_volume, subtitle, script, edition, bonus)
     return re.sub(r" +", " ", result).strip() + " -DSH制作.epub"
 
 def propose_naming(title, creators):
@@ -162,8 +181,19 @@ def propose_naming(title, creators):
 def display_title_from_naming(naming):
     """The one book title shared by dc:title, NCX docTitle and the filename."""
     title = str((naming or {}).get("title") or "").strip()
-    volume = str((naming or {}).get("volume") or "").strip()
-    return " ".join(x for x in (title, volume) if x)
+    volume_raw = str((naming or {}).get("volume") or "").strip()
+    volume = format_volume(volume_raw) if volume_raw else ""
+    subtitle = str((naming or {}).get("subtitle") or "").strip()
+    return " ".join(x for x in (_title_with_volume(naming or {}, title, volume), subtitle) if x)
+
+
+def display_title_unpadded(naming):
+    """Title-page text: volume is 1, 2, 3 (no leading zero)."""
+    title = str((naming or {}).get("title") or "").strip()
+    raw = unicodedata.normalize("NFKC", str((naming or {}).get("volume") or "").strip())
+    volume = str(int(raw)) if re.fullmatch(r"\d{1,4}", raw) else raw.upper()
+    subtitle = str((naming or {}).get("subtitle") or "").strip()
+    return " ".join(x for x in (_title_with_volume(naming or {}, title, volume), subtitle) if x)
 
 def sync_metadata_from_naming(plan):
     """Keep OPF title/creator and the template metadata aligned with naming."""
@@ -174,7 +204,7 @@ def sync_metadata_from_naming(plan):
     if naming.get("author"):
         md["creator"] = naming["author"]
         md["creators"] = [naming["author"]]
-    md["language"] = XHTML_LANG
+    md["language"] = "zh-TW" if naming.get("script") == "繁" else XHTML_LANG
     md["subjects"] = ["轻小说"]
     md["rights"] = "制作者：DSH"
     return md

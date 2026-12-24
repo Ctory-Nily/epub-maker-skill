@@ -71,7 +71,7 @@ python scripts/epub_restyle.py inspect-loose --title "<书名>" --author "<作�
 | `fonts_dir` | 指向 `<work>/fonts`。只自动打包这里的字体文件。 |
 | `extra_css`（别名 `title_css`） | 本书追加的样式文件路径（相对 `plan.json` 或绝对路径）。副封面需要的特殊排版/新增 `@font-face` 写在这个文件，`build` 把它追加到成品 `OEBPS/Styles/style.css` 末尾。skill 自带的 `assets/style.css` 是参考样式加 `.upper` 规则、构建时只读不改。用 `use-template` 合并成品卷样式时，模板 CSS 写入 `template_clone.css_file`/`css_sources`，普通 `extra_css` 仍在其后追加。 |
 | `title_xhtml` | 做好的副封面 XHTML 路径；`"omit"` 才是不要副封面页。页面只能用 class，不能用 inline `style=` 或 `<style>`。 |
-| `metadata` | `title`/`creator`/`language`/`subjects`/`rights` 会在输出时由已确认的 `naming` 补齐（`title` 加卷号、作者取 `naming.author`、语言 `zh-CN`、分类 `轻小说`、版权行 `制作者：DSH`）；源书的 `publisher`/`identifier`/`date`/`description`/`source` 等保留。不要手填与用户确认相反的元数据。 |
+| `metadata` | `title`/`creator`/`language`/`subjects`/`rights` 会在输出时由已确认的 `naming` 补齐（`title` 加卷号、作者取 `naming.author`、语言按简繁 `zh-CN`/`zh-TW`、分类 `轻小说`、版权行 `制作者：DSH`）；`publisher` 必须单独向用户确认（有模板时问是否沿用模板）；`identifier`/`date`/`description`/`source` 等保留。不要手填与用户确认相反的元数据。 |
 
 正文中的这些情况由 build 机械处理，**不需要也不应手改正文**：
 
@@ -172,6 +172,14 @@ python scripts/epub_restyle.py verify "<work>/plan.json"
 5. 之后照常 `confirm`、`japanese`、`name`、`build`、`verify`。**只替换文字/链接，不把旧卷内容留进新书**；交付前核对封面、title、contents、toc.ncx、message、summary、正文标题均为新卷内容，且 `verify` 打印 `VERIFY: PASS`。
 
 多卷时每卷重复：成品 EPUB 只作模板；新卷源书独立检查；绝不把旧卷的制作信息、简介、插图当成新卷内容。正文样式若需要日文原档对照，另按 v4 的可选流程逐项确认。
+
+## v12 命名、元数据与末尾隔页
+
+1. 向用户确认作者、大标题、数字/罗马序号、小标题（若有）、简/繁、台版/日翻、是否自制、是否追加特典。
+2. 文件名为 `[作者] 大标题 序号 小标题 [自制] [简/繁] (台版/日翻) -DSH制作.epub`；无小标题时省掉小标题；仅 `bonus: true` 追加 `[追加特典]`；不再拼 `~label`。数字序号在文件名/OPF/NCX/目录至少两位，title 副封面上的卷号不补零，罗马序号原样。
+3. `publisher` 必问：有模板时先告知模板中的出版社并问是否沿用，回复后运行 `confirm "<work>/plan.json" publisher --user-said "<用户原话>"`。
+4. 隔页编号跟随下面的 Section：第 0 个 Section 前为 `Divider001.xhtml`；文末隔页无后继编号，先问命名再运行 `confirm "<work>/plan.json" trailing_divider_naming --user-said "<用户原话>"`。
+5. 正文与后记只去段首半/全角空白，句中/句尾 `　` 保留；自动小标题先查本节开头是否已有同文字段落，有则只替换该段为唯一 `p.pius1`。
 
 ## 配套 Skill：简繁转换
 

@@ -26,7 +26,7 @@ RUN.mkdir(parents=True)
 PSEUDO_JPEG = b"\xff\xd8\xff\xe0epub-restyle-test-image"
 SUFFIX = " -DSH制作.epub"
 USER_REPLY = "确认：页面和图片按报告里的这版做；命名和成品路径也对。"
-CONFIRM_TOPICS = ("pages", "images", "extras", "naming")
+CONFIRM_TOPICS = ("pages", "images", "extras", "naming", "publisher")
 
 
 def run(*args):
@@ -54,12 +54,12 @@ def check_name_patterns():
     expected = {
         ("简", "日翻", False, False): "[作者甲] 作品名 03 [简] (日翻)" + SUFFIX,
         ("简", "日翻", False, True): "[作者甲] 作品名 03 [简] (日翻) [追加特典]" + SUFFIX,
-        ("简", "日翻", True, False): "[作者甲] 作品名 03 [自制] [简] (日翻~天使)" + SUFFIX,
-        ("简", "日翻", True, True): "[作者甲] 作品名 03 [自制] [简] (日翻~天使) [追加特典]" + SUFFIX,
+        ("简", "日翻", True, False): "[作者甲] 作品名 03 [自制] [简] (日翻)" + SUFFIX,
+        ("简", "日翻", True, True): "[作者甲] 作品名 03 [自制] [简] (日翻) [追加特典]" + SUFFIX,
         ("简", "台版", False, False): "[作者甲] 作品名 03 [简] (台版)" + SUFFIX,
         ("简", "台版", False, True): "[作者甲] 作品名 03 [简] (台版) [追加特典]" + SUFFIX,
-        ("简", "台版", True, False): "[作者甲] 作品名 03 [自制] [简] (台版~天使)" + SUFFIX,
-        ("简", "台版", True, True): "[作者甲] 作品名 03 [自制] [简] (台版~天使) [追加特典]" + SUFFIX,
+        ("简", "台版", True, False): "[作者甲] 作品名 03 [自制] [简] (台版)" + SUFFIX,
+        ("简", "台版", True, True): "[作者甲] 作品名 03 [自制] [简] (台版) [追加特典]" + SUFFIX,
     }
     for (script, edition, self_made, bonus), wanted in expected.items():
         naming = dict(base, script=script, edition=edition, self_made=self_made, bonus=bonus,
@@ -70,6 +70,28 @@ def check_name_patterns():
                                           bonus=False, label="")) == "[作者甲] 作品名 03 [繁] (台版)" + SUFFIX
     assert mod.compose_epub_filename(dict(base, script="繁", edition="台版", self_made=True,
                                           bonus=False, label="")) == "[作者甲] 作品名 03 [自制] [繁] (台版)" + SUFFIX
+    long_name = dict(base, author="成田良悟", title="BACCANO！大騷動！", volume="13",
+                     subtitle="2002【B side】Blood Sabbath", script="繁", edition="台版",
+                     self_made=True, label="天使", bonus=False)
+    assert mod.compose_epub_filename(long_name) == "[成田良悟] BACCANO！大騷動！13 2002【B side】Blood Sabbath [自制] [繁] (台版) -DSH制作.epub"
+    assert mod.display_title_from_naming(long_name) == "BACCANO！大騷動！13 2002【B side】Blood Sabbath"
+    assert mod.display_title_unpadded(long_name) == "BACCANO！大騷動！13 2002【B side】Blood Sabbath"
+    assert mod.display_title_unpadded(dict(base, title="为美好的世界献上祝福", volume="1")) == "为美好的世界献上祝福 1"
+    assert mod.compose_epub_filename(dict(base, volume="XII", script="简", edition="日翻", self_made=False, bonus=False, label="")) == "[作者甲] 作品名 XII [简] (日翻)" + SUFFIX
+    assert mod.compose_epub_filename(dict(base, volume="7", script="简", edition="日翻", self_made=False, bonus=False, label="")) == "[作者甲] 作品名 07 [简] (日翻)" + SUFFIX
+    assert mod.format_volume("1") == "01" and mod.format_volume("123") == "123"
+    try:
+        mod.display_title_from_naming(dict(base, title="测试", volume="一"))
+    except mod.PlanError:
+        pass
+    else:
+        raise AssertionError("non-Arabic/non-Roman volume must require explicit confirmation")
+    zh_plan = {"naming": dict(base, script="繁"), "metadata": {"title": "旧"}}
+    mod.sync_metadata_from_naming(zh_plan)
+    assert zh_plan["metadata"]["language"] == "zh-TW" and zh_plan["metadata"]["title"] == "作品名 03"
+    zh_plan["naming"]["script"] = "简"
+    mod.sync_metadata_from_naming(zh_plan)
+    assert zh_plan["metadata"]["language"] == "zh-CN"
     print("FILENAME PATTERN TEST: PASS")
 
 
@@ -469,7 +491,7 @@ def test_epub_mode():
         assert "OEBPS/Text/Section001.xhtml" in names and "OEBPS/Text/Section002.xhtml" not in names
         assert "OEBPS/Text/Ebook.xhtml" not in names
         assert z.read("OEBPS/Images/note.png") == (ROOT / "assets" / "Images" / "note.png").read_bytes()
-        assert report["pages"].index("Divider001.xhtml") == report["pages"].index("Section001.xhtml") - 1
+        assert report["pages"].index("Divider002.xhtml") == report["pages"].index("Section001.xhtml") - 1
         css = z.read("OEBPS/Styles/style.css")
         css_text = css.decode("utf-8")
         # v10: the bundled stylesheet is still the source for non-template
@@ -510,9 +532,9 @@ def test_epub_mode():
         assert sec.index('id="note_ref1"') < sec.index('<aside epub:type="footnote" id="note1"')
         assert sec.index('<aside epub:type="footnote" id="note1"') < sec.index('id="note_ref2"')
         assert '<p><br /></p>' not in sec.split('<p class="pius1">第一章 开始</p>', 1)[1].split('<p>第一段', 1)[0]
-        assert '<p>1931年12月31日 傍晚</p>' in sec
+        assert '<p>1931年12月31日　傍晚</p>' in sec
         assert '<p>BACCANO！是英文。</p>' in sec
-        assert '<p>开头 带空格的中间句子。</p>' in sec
+        assert '<p>开头　带空格的中间句子。</p>' in sec
         assert '<span' not in sec
         mid_img = '<div class="illus duokan-image-single"><img alt="001" src="../Images/001.jpg"/></div>'
         after_img = sec.index(mid_img)
@@ -524,14 +546,14 @@ def test_epub_mode():
         assert 'href="#note1" id="note_ref1"' in sec2 and "note_ref2" not in sec2
         assert sec2.rstrip().endswith('</div>\n</body>\n</html>')
         assert '<p><br /></p>' not in sec2.split('../Images/002.jpg')[1].split('</div>')[1]
-        divider = z.read("OEBPS/Text/Divider001.xhtml").decode("utf-8")
+        divider = z.read("OEBPS/Text/Divider002.xhtml").decode("utf-8")
         assert 'src="../Images/divider01.jpg"' in divider
         contents = z.read("OEBPS/Text/contents.xhtml").decode("utf-8")
-        assert 'href="Divider001.xhtml"' in contents and "第二章 继续" in contents
+        assert 'href="Divider002.xhtml"' in contents and "第二章 继续" in contents
         post = z.read("OEBPS/Text/Postscript.xhtml").decode("utf-8")
         assert '<h4 class="illus1">后记</h4>' in post and "后记里的句子。" in post
-        assert '<p>1931年12月31日 傍晚。</p>' in post
-        assert '<p>后记保留内容 还有BACCANO。</p>' in post and '<span' not in post
+        assert '<p>1931年12月31日　傍晚。</p>' in post
+        assert '<p>后记保留内容　还有BACCANO。</p>' in post and '<span' not in post
         assert 'src="../Images/002.jpg"' not in post
         assert z.read("OEBPS/Images/001.jpg") == PSEUDO_JPEG + b"-inline2"
         assert z.read("OEBPS/Images/002.jpg") == PSEUDO_JPEG + b"-inline1"
@@ -559,7 +581,7 @@ def test_epub_mode():
         ncx = z.read("OEBPS/toc.ncx").decode("utf-8")
         assert "第一章 开始" in ncx and "后记" in ncx and "Section000.xhtml" in ncx
         assert "<docTitle>\n    <text>测试之书 03</text>\n  </docTitle>" in ncx
-        assert 'src="Text/Divider001.xhtml"' in ncx
+        assert 'src="Text/Divider002.xhtml"' in ncx
         assert 'src="Text/Section001.xhtml"' not in ncx
         opf = z.read("OEBPS/content.opf").decode("utf-8")
         assert "<dc:title>测试之书 03</dc:title>" in opf
@@ -652,7 +674,7 @@ def test_loose_mode():
     r = run("name", out / "plan.json", "--user-said", USER_REPLY)
     assert r.returncode == 0, r.stderr
     plan = json.loads((out / "plan.json").read_text(encoding="utf-8"))
-    final_epub = deliver_dir / ("[作者乙] 散件测试书 12 [自制] [繁] (台版~天使)" + SUFFIX)
+    final_epub = deliver_dir / ("[作者乙] 散件测试书 12 [自制] [繁] (台版)" + SUFFIX)
     assert Path(plan["output"]) == final_epub.resolve()
     r = run("build", out / "plan.json", "--subset-fonts")
     assert r.returncode == 0 and "BUILD OK" in r.stdout
@@ -1019,7 +1041,7 @@ def test_template_clone_mode():
         assert '第<span class="tco1">一</span>章 开始' in contents
         assert '<span class="tco3">第二章 继续</span>' in contents
         assert '<span class="tco3">后记</span>' in contents
-        assert 'href="Divider001.xhtml"' in contents
+        assert 'href="Divider002.xhtml"' in contents
         css = z.read("OEBPS/Styles/style.css").decode("utf-8")
         ia, ib = css.index("/* TEMPLATE_A */"), css.index("/* TEMPLATE_B */")
         assert ia < ib, (ia, ib)

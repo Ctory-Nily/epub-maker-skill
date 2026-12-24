@@ -13,3 +13,8 @@
    只答了部分事项就只传对应的项（可用项：`pages`、`images`、`extras`、`naming`）；其余保持 `null`，继续问并停下。**绝不能把你的提问、自己的建议、猜测或编造的“用户同意”写进 `--user-said`。** 用户明确授权你决定的事项，才把授权原话记录到对应项。若确认清单或 `build` 预检指出某一节没有源 `pius1`/`biaoti2` 标题，必须单独问“是否允许用该节目录标题生成小标题并移除后面空段”；得到真实回复后运行 `confirm "<work>/plan.json" heading_fallback --user-said "<用户原话>"`，不得静默生成或合并段落。
 4. 页面/图片/特典确认后，再按回复修改 `plan.json`、制作副封面。`build` 缺少任何确认都会拒绝；不要手动改 `confirmations`、`output_confirmed` 或校验代码绕过，也不要把“已运行 `name --dir`”当作确认。
 5. 文件名与路径是**再一次独立确认**：运行 `name --dir` 只是给候选。把 `FILENAME:`/`OUTPUT:` 原样发给用户后再次结束本轮；收到实际回复后才运行 `name --user-said "<用户实际回复原话>"`。改目录、命名选项或卷号后要重新预览、重新等回复。
+
+## v12 追加必确认
+
+- `publisher`：必须是 `dc:publisher` 的内容；有模板时先告诉用户模板中的出版社并问是否沿用。运行 `confirm "<work>/plan.json" publisher --user-said "<用户原话>"`。
+- `trailing_divider_naming`：正文末尾有隔页时询问其 `DividerNNN` 命名方式，运行 `confirm "<work>/plan.json" trailing_divider_naming --user-said "<用户原话>"`。

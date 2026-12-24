@@ -120,7 +120,9 @@ def verify_from_plan(plan_path):
         div_plan = []
     expected_dividers = []
     for i, d in enumerate(div_plan):
-        fname = "Divider%03d.xhtml" % (i + 1)
+        slot_value = d.get("before_section") if isinstance(d, dict) else None
+        number = slot_value + 1 if isinstance(slot_value, int) and not isinstance(slot_value, bool) and slot_value < len(enabled_for_div) else len(enabled_for_div) + 1
+        fname = "Divider%03d.xhtml" % number
         fpath = "OEBPS/Text/" + fname
         expected_dividers.append(fname)
         if fpath not in names:
@@ -309,6 +311,10 @@ def verify_from_plan(plan_path):
                     sblocks = extract_blocks(source.read(it["source"]), it["source"])
                     expected_blocks += flow_text(sblocks)
                     expected_defs += footnote_texts(sblocks)
+                elif it.get("type") == "blocks":
+                    sblocks = it.get("blocks", [])
+                    expected_blocks += flow_text(sblocks)
+                    expected_defs += footnote_texts(sblocks)
             act_blocks = out_blocks(fname)
             actual = flow_text(act_blocks)
             title = s.get("title") or ""
@@ -335,6 +341,10 @@ def verify_from_plan(plan_path):
             for it in spec["items"]:
                 if it.get("type") == "text":
                     sblocks = extract_blocks(source.read(it["source"]), it["source"])
+                    exp += flow_text(sblocks)
+                    exp_defs += footnote_texts(sblocks)
+                elif it.get("type") == "blocks":
+                    sblocks = it.get("blocks", [])
                     exp += flow_text(sblocks)
                     exp_defs += footnote_texts(sblocks)
             act_blocks = out_blocks(fname)
@@ -365,16 +375,22 @@ def verify_from_plan(plan_path):
                 for it in s.get("items", []):
                     if it.get("type") == "text":
                         used.add(it["source"])
+                    elif it.get("type") == "blocks" and it.get("source"):
+                        used.add(it["source"])
             for k in ("postscript", "ebook"):
                 sp = plan.get(k)
                 if isinstance(sp, dict):
                     for it in sp.get("items", []):
                         if it.get("type") == "text":
                             used.add(it["source"])
+                        elif it.get("type") == "blocks" and it.get("source"):
+                            used.add(it["source"])
             msg_spec = plan.get("message")
             if isinstance(msg_spec, dict) and msg_spec.get("items"):
                 for it in msg_spec["items"]:
                     if isinstance(it, dict) and it.get("type") == "text":
+                        used.add(it["source"])
+                    elif isinstance(it, dict) and it.get("type") == "blocks" and it.get("source"):
                         used.add(it["source"])
             summ_spec = plan.get("summary")
             if isinstance(summ_spec, dict) and summ_spec.get("source"):
@@ -385,6 +401,10 @@ def verify_from_plan(plan_path):
                 for it in msg_spec["items"]:
                     if isinstance(it, dict) and it.get("type") == "text":
                         for b in extract_blocks(source.read(it["source"]), it["source"]):
+                            if b.get("kind") not in ("image", "heading"):
+                                exp_msg += b.get("text", "")
+                    elif isinstance(it, dict) and it.get("type") == "blocks":
+                        for b in it.get("blocks", []):
                             if b.get("kind") not in ("image", "heading"):
                                 exp_msg += b.get("text", "")
                 act_msg = "".join(

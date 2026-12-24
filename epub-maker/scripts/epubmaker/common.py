@@ -62,9 +62,10 @@ def normalize_body_text(text):
     """Clean layout-only noise in body/afterword text without changing words.
 
     Full-width digits and ASCII letters become their ordinary ASCII forms,
-    U+3000 becomes an ordinary space, and outer spaces are removed.
+    only U+3000 at the very start is a layout indent and is removed; U+3000
+    inside the sentence or at its end is protected book text (v12).
     """
-    return (text or "").translate(_FULLWIDTH_ALNUM).replace("\u3000", " ").strip(" ")
+    return (text or "").translate(_FULLWIDTH_ALNUM).lstrip(" \u3000").rstrip(" ")
 
 def normalize_summary_text(text):
     """Apply the approved mechanical cleanup to summary paragraphs."""
@@ -103,11 +104,11 @@ def normalize_body_inline_html(markup):
             continue
         # inline_html escapes &, < and >. Decode first so entities such as
         # &amp; keep their literal meaning while we rewrite visible text.
-        plain = html.unescape(part).translate(_FULLWIDTH_ALNUM).replace("\u3000", " ")
+        plain = html.unescape(part).translate(_FULLWIDTH_ALNUM)
         texts.append(i)
         parts[i] = plain
     if texts:
-        parts[texts[0]] = parts[texts[0]].lstrip(" ")
+        parts[texts[0]] = parts[texts[0]].lstrip(" \u3000")
         parts[texts[-1]] = parts[texts[-1]].rstrip(" ")
     return "".join(esc_text(p) if i in texts else p for i, p in enumerate(parts))
 
@@ -387,12 +388,14 @@ USER_CONFIRMATION_TOPICS = {
     "extras": "后记/特典的内容、去留，以及是否追加特典",
     "naming": "作者、书名、卷号与命名选项（台版/日翻、简/繁、自制标签）",
     "japanese": "是否有日文原档、原档路径，以及是否对照正文样式（没有则明确回答没有）",
+    "publisher": "content.opf 的 dc:publisher 应填写的内容；有模板时先问是否沿用模板的出版社",
 }
 
 HEADING_FALLBACK_TOPIC = "heading_fallback"
 
 OPTIONAL_CONFIRMATION_TOPICS = {
     HEADING_FALLBACK_TOPIC: "源正文没有小标题时，是否允许生成小标题并移除其后的空白段落",
+    "trailing_divider_naming": "正文末尾的隔页没有后续 Section 时，确认其 Divider 编号/命名方式",
 }
 
 _ASCII_WS = re.compile(r"[ \t\r\n\f\v]+")

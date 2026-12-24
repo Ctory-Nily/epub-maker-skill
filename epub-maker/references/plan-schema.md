@@ -15,7 +15,7 @@
 | `output_confirmed` | 用户是否已确认脚本给出的文件名与完整路径。只由 `name --user-said` 设为 `true`；不要手改。 |
 | `output_confirmation` | `name --user-said` 写入的路径确认记录：`{"user_said": "用户原话", "output": "确认时显示的完整路径", "filename": "确认时显示的文件名"}`。`build` 要求 `output_confirmed` 为真且本记录存在、非空并与当前 `output`/`naming` 完全一致；不要手改。 |
 | `naming` | 命名选项对象，见下。`inspect-*` 会预填作者、书名、卷号，但都必须经用户确认。 |
-| `metadata` | `title`、`creator`、`creators`、`language`、`identifier`、`date`、`publisher`、`subjects`、`source`、`rights`、`description`。默认从 opf 或命令参数取得；不要填假作者，必要时请用户确认。`identifier` 空则 build 自动生成新 UUID。 |
+| `metadata` | `title`、`creator`、`creators`、`language`、`identifier`、`date`、`publisher`、`subjects`、`source`、`rights`、`description`。`publisher` 的内容在构建前必须由用户确认（有模板时先问是否沿用模板的出版社）。默认从 opf 或命令参数取得；不要填假作者，必要时请用户确认。`identifier` 空则 build 自动生成新 UUID。 |
 | `cover` | epub：源图路径，如 `"OEBPS/Images/227019.jpg"`；`"blank"` 生成空白封面骨架；`"omit"` 不要封面页。loose：`"auto"` 用 `<work>/images/` 下 `cover.*`；或写已改名的文件名；`"omit"` 不要封面页。 |
 | `illustrations` | 有序列表。epub：源图路径数组，build 按顺序复制为 `co1.*`…；loose：已改名图片文件名数组，或 `"auto"`（按 stem 为 `co<数字>` 的图片数字顺序）；`[]` 不生成彩插页。也可用对象 `{"source": "...", "contents_nav": true}`：目录入口先跳到这张单独成页的目录图，未指定 `file` 时固定页名为 `contents-illus.xhtml`（与模板彩页同样保留 `coN.*` 图片），再进入文字 `contents.xhtml`。旧版显式写 `"file": "contents-illus.xhtml"` 仍兼容；最多一张标 `contents_nav`。目录图候选由用户确认，脚本不会自动把普通彩页塞进目录。 |
 | `sections` | 正文页数组，按顺序成为 `Section000.xhtml`…；见下。 |
@@ -42,11 +42,11 @@
 |---|---|
 | `author` | 作者名；不要带外层 `[ ]`（脚本也会去掉一层）。 |
 | `title` | 作品名。 |
-| `volume` | 卷号，数字 1–4 位；脚本规范为至少两位（`3` → `03`）。没有卷号时填 `"00"`。 |
+| `volume` | 卷号，阿拉伯数字或罗马数字；阿拉伯数字在文件名/OPF/NCX/目录至少两位（`3` → `03`；title 副封面显示为 `3` 不补零），罗马数字保持（`XII` 不补零）。无法判断时问用户。 |
 | `edition` | 只能 `"日翻"` 或 `"台版"`。 |
 | `script` | 只能 `"简"` 或 `"繁"`。 |
 | `self_made` | 布尔值；是否在文件名里加 `[自制]`。 |
-| `label` | `self_made: true` 时必填 `~` 后的来源标签（如 `"天使"`）；`self_made: false` 时必须为空串。 |
+| `label` | 历史字段，可为空。v12 起自制文件名不再拼接 `~label`。文件名格式见 `workflow.md`。 |
 | `bonus` | 布尔值；是否加 `[追加特典]`。必须与 `plan.ebook` 是否实际存在一致：有 `Ebook.xhtml` 才能 `true`；`false` 时不能有实际生成的 `Ebook.xhtml`。 |
 
 脚本拼出的形式（最后由脚本统一加 ` -DSH制作.epub`）：

@@ -1,6 +1,7 @@
 """Build the templated EPUB from a fully confirmed plan."""
 from __future__ import annotations
 
+from html import unescape as _html_unescape
 from .common import ASSETS, CONTAINER_XML, HEADING_FALLBACK_TOPIC, IMAGE_EXTS, Path, PlanError, XHTML_LANG, _BLANK_BR_HTML_RE, _NOTE_REF_RE, _dt, clean_ws, compact_css, compact_xhtml_markup, drop_blank_after_pius1, esc_attr, esc_text, esc_value, ext_of, heading_fallback_confirmed, image_ext, is_separator_block, json, linkify_html, media_type_for, message_is_disclaimer, message_is_red_notice, message_rule_text, normalize_body_blocks, normalize_body_text, normalize_contents_markup, normalize_summary_text, posixpath, re, require_user_confirmations, resolve_against, sys, uuid, zipfile
 from .source import Source, extract_blocks
 from .render import COVER_BLANK_BODY, EBOOK_BLANK_BODY, MESSAGE_BLANK_BODY, POSTSCRIPT_BLANK_BODY, SUMMARY_BLANK_BODY, TITLE_BLANK_BODY, load_blocks_for, referenced_image_names, wrap_xhtml
@@ -248,6 +249,7 @@ def build_from_plan(plan_path, subset_fonts=False):
     divider_infos = []
     divider_sources = set()
     chapter_start = {}
+    divider_files = set()
     for i, d in enumerate(dc_plan):
         if not isinstance(d, dict):
             raise PlanError("dividers[%d] must be an object {source, before_section}" % i)
@@ -277,8 +279,25 @@ def build_from_plan(plan_path, subset_fonts=False):
                 raise FileNotFoundError("divider missing in loose images: %s" % srcp)
             divider_sources.add(name)
         divider_sources.add(srcp)
-        info = {"source": srcp, "name": name, "file": "Divider%03d.xhtml" % (i + 1),
-                "slot": slot, "alt": "divider%d" % (i + 1), "starts_chapter": starts_chapter}
+        # v12: DividerNNN must have the same number as the SectionNNN that
+        # follows it. A trailing divider has no following number, so its
+        # naming must be confirmed instead of silently using a different rule.
+        if slot < built_section_total:
+            divider_number = slot + 1
+        else:
+            trailing_ok = (plan.get("confirmations") or {}).get("trailing_divider_naming")
+            if not (isinstance(trailing_ok, dict) and str(trailing_ok.get("user_said") or "").strip()):
+                raise PlanError(
+                    "divider at the end has no following Section to give it a number. "
+                    "Ask the user how to name this trailing divider; after the reply run: "
+                    "confirm <plan> trailing_divider_naming --user-said \"<the user's actual reply>\"")
+            divider_number = built_section_total + 1
+        info_file = "Divider%03d.xhtml" % divider_number
+        if info_file in divider_files:
+            raise PlanError("more than one divider would use %s; ask the user for distinct divider names" % info_file)
+        divider_files.add(info_file)
+        info = {"source": srcp, "name": name, "file": info_file,
+                "slot": slot, "alt": "divider%d" % divider_number, "starts_chapter": starts_chapter}
         if starts_chapter:
             if slot in chapter_start:
                 raise PlanError("more than one divider is marked starts_chapter for section %d" % slot)
@@ -526,7 +545,11 @@ def build_from_plan(plan_path, subset_fonts=False):
                     return "      " + image_block(name).strip()
                 inner = linkify_html(b.get("html") or esc_text(b.get("text", "")))
                 if message_rule_text(b):
-                    return '      <p class="message center">%s</p>' % inner
+                    # Preserve the separator class used by the template's
+                    # message page (e.g. cut-line) when source blocks carry it.
+                    orig_classes = str(b.get("orig_class") or "").split()
+                    rule_class = "cut-line center" if "cut-line" in orig_classes else "message center"
+                    return '      <p class="%s">%s</p>' % (rule_class, inner)
                 if message_is_red_notice(b):
                     return '      <p class="message" style="color: red">%s</p>' % inner
                 return '      <p class="message">%s</p>' % inner
@@ -691,7 +714,25 @@ def build_from_plan(plan_path, subset_fonts=False):
                     "record it with: confirm <plan> %s --user-said \"<user's actual reply>\""
                     % (idx, title or "(unnamed)", HEADING_FALLBACK_TOPIC))
             if title:
-                rendered.insert(0, '    <p class="pius1">%s</p>' % esc_text(title))
+                heading_html = '    <p class="pius1">%s</p>' % esc_text(title)
+                # v12: the opening paragraphs may repeat the volume title.
+                # Keep exactly one copy, turned into the generated heading.
+                def _plain_markup(s):
+                    return clean_ws(_html_unescape(re.sub(r"<[^>]+>", "", s)))
+                wanted = clean_ws(title)
+                replaced = False
+                seen = 0
+                for j, line in enumerate(rendered):
+                    if _plain_markup(line) == wanted and not replaced:
+                        rendered[j] = heading_html
+                        replaced = True
+                        break
+                    if _plain_markup(line):
+                        seen += 1
+                        if seen >= 4:
+                            break
+                if not replaced:
+                    rendered.insert(0, heading_html)
         rendered = drop_blank_after_pius1(rendered)
         fname = "Section%03d.xhtml" % idx
         body = "  <div>\n" + "\n\n".join(rendered) + "\n  </div>"

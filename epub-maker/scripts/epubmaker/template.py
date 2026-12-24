@@ -16,6 +16,7 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 
 from .common import PlanError, resolve_against
+from .confirm import display_title_unpadded
 from .source import Source, read_package
 
 
@@ -130,7 +131,8 @@ def use_template(plan_path, template_epub, user_said=None, title_mode=None, font
     # Title scaffold, copied and candidate-substituted only.
     title_page = _pick_title_page(pkg)
     old_title = md.get("title", "") or ""
-    new_title = (plan.get("metadata") or {}).get("title", "") or ""
+    plan_naming = plan.get("naming") or {}
+    new_title = display_title_unpadded(plan_naming) if (plan_naming.get("title") and plan_naming.get("volume")) else ((plan.get("metadata") or {}).get("title", "") or "")
     replaced = []
     if title_page:
         raw = src.read(title_page).decode("utf-8")
@@ -189,6 +191,7 @@ def use_template(plan_path, template_epub, user_said=None, title_mode=None, font
         "contents_xhtml": str(contents_out) if contents_out else None,
         "title_needs_confirmation": True,
         "font_policy": "ask_user",
+        "template_publisher": md.get("publisher", "") or "",
     }
     if title_mode or font_policy or user_said:
         if not user_said:
@@ -208,10 +211,12 @@ def use_template(plan_path, template_epub, user_said=None, title_mode=None, font
         f"- 带入字体：{', '.join(sorted(fonts)) or '无'}\n"
         f"- 标题页模板：{title_page or '未找到；请自行制作 title.xhtml'}\n"
         f"- 已做的候选文本替换：{replaced or '无（请人工检查标题文字）'}\n\n"
+        f"- 模板出版社（dc:publisher）：{md.get('publisher') or '模板未提供'}\n\n"
         f"- 目录模板：{contents_page or '未找到；目录会用默认样式'}\n\n"
         "**必须先向用户确认**：是否采用模板 title 页样式并只替换文字；模板 title 中的书名、卷号、副标题、英文名、作者名、插画师名等每一项都要和用户确认。"
         "缺少某项文案时请询问用户，不得编造。字体必须由用户提供原字体文件，本技能不自动识别或选择字体。"
-        "build 前用 template-title / template-font 记录用户真实回复。\n"
+        "build 前用 template-title / template-font 记录用户真实回复。"
+        "另须向用户确认 dc:publisher 是否沿用模板出版社相同的内容；确认后用 confirm <plan> publisher --user-said 记录。\n"
         "标题文字若按字符拆在多个 span 中，自动整串替换不会命中；"
         "请查看 `title.xhtml` 预览，用 `use-template --replace \"旧字=新字\"` 传精确替换（可重复），"
         "再核对报告里的“已做的候选文本替换”。\n"

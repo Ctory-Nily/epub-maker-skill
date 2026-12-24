@@ -329,6 +329,7 @@ def inspect_epub(source, workdir):
     a("- 书名：%s" % (md["title"] or "（未找到）"))
     a("- 作者：%s" % ("、".join(md["creators"]) or "（未找到）"))
     a("- 语言：%s" % (md["language"] or "（未找到）"))
+    a("- 出版社（dc:publisher）：%s —— **必须向用户确认**填写什么或不写；若参考成品存在出版社（模板），应先问用户是否沿用模板相同的内容。" % (md["publisher"] or "（源书未提供）"))
     if summary_source:
         a("- 简介页：已从源书 `%s` 识别到并收入 `summary.xhtml`（段落原样，套用模板样式）；请对照检查没有漏段。" % summary_source)
     else:
