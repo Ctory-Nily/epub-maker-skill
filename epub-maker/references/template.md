@@ -147,3 +147,10 @@ Text/contents-illus.xhtml    ← 可选的目录图（确认目录是图片时�
 - `dc:publisher` 必须问用户；模板有出版社时先问是否沿用。`dc:language` 繁为 `zh-TW`、简为 `zh-CN`。
 - `DividerNNN.xhtml` 从 `Divider000.xhtml` 起，编号应等于紧随其后的 `SectionNNN` 的数字（`before_section` 0→000，1→001）；末尾隔页无后继编号，须向用户确认命名。
 - 自动补标题先检查本节开头是否已有同文字段落，有则只改成唯一的 `p.pius1`，不插第二份。正文段首按 v13 只去最多两个 `　`，句中/句尾 `　` 保留。
+
+## v16 补充（优先）
+
+- 模版 `Styles/style.css` 与 `Styles/style-extra.css` 分别存在时，先问用户保留风格/保留 extra 与否，记录 `template-css`；默认不要混成一份，也不要改模板原文件。保留 extra 时成品 `style.css` 顶部有 `@import url("style-extra.css");`；拒绝 extra 时成品删除 extra 文件并删对应 import，若之后有新规则再生成只含新规则的 extra。
+- 新增规则写 `style-extra.css`，基础 `style.css` 保持模板；去重按规范化规则比较。导入必须在普通规则之前，同优先级冲突由后出现的模板 `style.css` 规则胜出。
+- `starts_chapter:false` 的隔页不是固定 `DividerNNN.xhtml`：必须先问用户确认位置、`image_name` 和 `file`（`confirm-divider`），不要自行命名。
+- `contents_nav` 多张时，按确认顺序生成 `contents-illus001.xhtml`、`contents-illus002.xhtml`…（单张仍 `contents-illus.xhtml`），连续放在 `contents.xhtml` 前，目录入口指第一张。

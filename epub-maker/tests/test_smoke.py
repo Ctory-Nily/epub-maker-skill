@@ -499,9 +499,11 @@ def test_epub_mode():
         # books, but the delivered CSS is compact (no blank lines).
         base_text = (ROOT / "assets" / "style.css").read_text(encoding="utf-8")
         expected_base = "\n".join(line.rstrip() for line in base_text.splitlines() if line.strip())
-        assert css_text.startswith(expected_base)
+        assert css_text.startswith('@import url("style-extra.css");\n' + expected_base)
         assert "\n\n" not in css_text and "" not in [line.strip() for line in css_text.splitlines()]
-        assert ".book-title { color: #123456; }" in css_text
+        extra_css_text = z.read("OEBPS/Styles/style-extra.css").decode("utf-8")
+        assert ".book-title { color: #123456; }" in extra_css_text
+        assert "style-extra.css" in z.read("OEBPS/content.opf").decode("utf-8")
         for xname in names:
             if xname.endswith(".xhtml"):
                 xtext = z.read(xname).decode("utf-8")
@@ -947,7 +949,7 @@ def test_japanese_style_mode():
         assert visible.count("甲乙丙丁戊己庚辛。") == 1, visible
         assert visible.count("Abc def GHI。") == 1, visible
         assert "带注的段落保留原注。" in visible, visible
-        css = z.read("OEBPS/Styles/style.css").decode("utf-8")
+        css = z.read("OEBPS/Styles/style.css").decode("utf-8") + "\n" + z.read("OEBPS/Styles/style-extra.css").decode("utf-8")
         assert '@font-face{\n    font-family: "title3";\n    src: url(../Fonts/title3.ttf);\n}' in css
         assert '.title3{\n    font-family: title3;\n}' in css
         assert '@font-face{\n    font-family: "illus2";\n    src: url(../Fonts/illus2.ttf);\n}' in css
@@ -1151,6 +1153,51 @@ def test_illustrated_contents_lead():
         assert '<text>目录</text>\n      </navLabel>\n      <content src="Text/contents-illus.xhtml"/>' in ncx
         assert 'idref="' in opf
         assert 'properties="duokan-page-fitwindow"' in opf
+
+    # v16: two illustrated contents leads get numbered pages in confirmed order.
+    plan["illustrations"] = [
+        {"source": "OEBPS/Images/color1.jpg", "contents_nav": True},
+        {"source": "OEBPS/Images/color2.jpg", "contents_nav": True},
+    ]
+    plan_path.write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
+    r = run("build", plan_path)
+    assert r.returncode == 0 and "BUILD OK" in r.stdout, r.stderr
+    report = json.loads((out / "build-report.json").read_text(encoding="utf-8"))
+    pages = report["pages"]
+    i1 = pages.index("contents-illus001.xhtml")
+    i2 = pages.index("contents-illus002.xhtml")
+    assert i2 == i1 + 1 and pages[i2 + 1] == "contents.xhtml"
+    assert report["contents_illustration"] == "contents-illus001.xhtml"
+    assert report["contents_illustrations"] == ["contents-illus001.xhtml", "contents-illus002.xhtml"]
+    r = run("verify", plan_path)
+    assert r.returncode == 0 and "VERIFY: PASS" in r.stdout, r.stderr
+    with zipfile.ZipFile(plan["output"]) as z:
+        assert "OEBPS/Text/illus1.xhtml" not in z.namelist() and "OEBPS/Text/illus2.xhtml" not in z.namelist()
+        ncx = z.read("OEBPS/toc.ncx").decode("utf-8")
+        assert '<text>目录</text>\n      </navLabel>\n      <content src="Text/contents-illus001.xhtml"/>' in ncx
+        assert 'href="Text/contents-illus002.xhtml"' not in z.read("OEBPS/content.opf").decode("utf-8").split('<guide>')[1]
+
+    # v16: a non-chapter-start divider requires the user's placement and names.
+    plan["dividers"] = [{"source": "OEBPS/Images/divider1.jpg", "before_section": 1,
+                         "starts_chapter": False}]
+    plan_path.write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
+    r = run("build", plan_path)
+    assert r.returncode != 0 and "BUILD REFUSED" in r.stderr
+    r = run("confirm-divider", plan_path, "0", "--before-section", "1",
+            "--image-name", "map.jpg", "--xhtml-name", "Map.xhtml",
+            "--user-said", "隔页放在第一节前，图片叫 map.jpg，页面叫 Map.xhtml。")
+    assert r.returncode == 0, r.stderr
+    r = run("build", plan_path)
+    assert r.returncode == 0 and "BUILD OK" in r.stdout, r.stderr
+    report = json.loads((out / "build-report.json").read_text(encoding="utf-8"))
+    assert report["pages"].index("Map.xhtml") == report["pages"].index("Section001.xhtml") - 1
+    assert report["dividers"][0]["image"] == "map.jpg" and report["dividers"][0]["file"] == "Map.xhtml"
+    r = run("verify", plan_path)
+    assert r.returncode == 0 and "VERIFY: PASS" in r.stdout, r.stderr
+    with zipfile.ZipFile(plan["output"]) as z:
+        assert "OEBPS/Text/Map.xhtml" in z.namelist() and "OEBPS/Images/map.jpg" in z.namelist()
+        assert 'src="../Images/map.jpg"' in z.read("OEBPS/Text/Map.xhtml").decode("utf-8")
+        assert "Map.xhtml" not in z.read("OEBPS/Text/contents.xhtml").decode("utf-8")
     print("ILLUSTRATED CONTENTS LEAD TEST: PASS")
 
 

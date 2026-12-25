@@ -6,8 +6,86 @@ from .common import ASSETS, CONTAINER_XML, HEADING_FALLBACK_TOPIC, IMAGE_EXTS, P
 from .source import Source, extract_blocks
 from .render import COVER_BLANK_BODY, EBOOK_BLANK_BODY, MESSAGE_BLANK_BODY, POSTSCRIPT_BLANK_BODY, SUMMARY_BLANK_BODY, TITLE_BLANK_BODY, load_blocks_for, referenced_image_names, wrap_xhtml
 from .fonts import relabel_anchor_preserving_markup, subset_title_fonts
-from .confirm import compose_epub_filename, sync_metadata_from_naming, validate_naming, write_json
+from .confirm import compose_epub_filename, sync_metadata_from_naming, validate_naming, validate_divider_naming, write_json
 from .japanese import apply_style_edits_to_blocks, approved_style_edits, require_japanese_decision
+
+_STYLE_EXTRA_IMPORT = '@import url("style-extra.css");'
+_STYLE_EXTRA_IMPORT_RE = re.compile(r"@import\b[^;]*style-extra\.css[^;]*;", re.I)
+
+
+def _strip_style_extra_imports(text):
+    """Return template CSS without imports of the optional split stylesheet."""
+    return _STYLE_EXTRA_IMPORT_RE.sub("", text or "")
+
+
+def _with_style_extra_import(text):
+    """Insert the import after @charset; @import must precede normal CSS rules."""
+    m = re.match(r"(?is)^\s*(@charset\s+[^;]+;\s*)", text)
+    if m:
+        return m.group(1) + _STYLE_EXTRA_IMPORT + "\n" + text[m.end():]
+    return _STYLE_EXTRA_IMPORT + "\n" + text
+
+
+def _strip_css_comments(text):
+    return re.sub(r"/\*.*?\*/", "", text or "", flags=re.S)
+
+
+def _split_css_rules(text):
+    """Split top-level CSS rules/at-rules without being confused by nested braces."""
+    text = _strip_css_comments(text)
+    rules, start, depth = [], 0, 0
+    quote, escaped = None, False
+    for i, c in enumerate(text):
+        if quote:
+            if escaped:
+                escaped = False
+            elif c == "\\":
+                escaped = True
+            elif c == quote:
+                quote = None
+            continue
+        if c in "'\"":
+            quote = c
+        elif c == "{":
+            depth += 1
+        elif c == "}":
+            depth = max(0, depth - 1)
+            if depth == 0:
+                rule = text[start:i + 1].strip()
+                if rule:
+                    rules.append(rule)
+                start = i + 1
+        elif c == ";" and depth == 0:
+            rule = text[start:i + 1].strip()
+            if rule:
+                rules.append(rule)
+            start = i + 1
+    tail = text[start:].strip()
+    if tail:
+        rules.append(tail)
+    return rules
+
+
+def _css_rule_key(rule):
+    s = re.sub(r"\s+", " ", _strip_css_comments(rule)).strip()
+    s = re.sub(r"\s*([{}:;,>~+])\s*", r"\1", s)
+    return s
+
+
+def _collect_new_css(blocks, existing_text):
+    """Drop rules already present in template/base CSS and duplicates in the additions."""
+    existing = {_css_rule_key(r) for r in _split_css_rules(existing_text)}
+    added, added_keys, skipped = [], set(), []
+    for block in blocks:
+        for rule in _split_css_rules(block):
+            key = _css_rule_key(rule)
+            if not key or key in existing:
+                skipped.append(rule)
+            elif key not in added_keys:
+                added.append(rule)
+                added_keys.add(key)
+    return added, skipped
+
 
 def confirmed_output_path(plan, plan_dir):
     """Return the confirmed output path; refuses to guess a filename or directory."""
@@ -168,62 +246,108 @@ def build_from_plan(plan_path, subset_fonts=False):
             for p in sorted(fdp.iterdir()):
                 if p.is_file() and p.suffix.lower() in (".ttf", ".otf", ".woff", ".woff2", ".ttc"):
                     fonts[p.name] = p.read_bytes()
-    # stylesheet @font-face references
-    base_css_text = files["OEBPS/Styles/style.css"].decode("utf-8")
-    css_text = base_css_text
+    # ---- stylesheets: template/base + optional style-extra.css ------------
+    builtin_css_text = files["OEBPS/Styles/style.css"].decode("utf-8")
+    base_css_text = builtin_css_text
     tc = plan.get("template_clone") or {}
     template_css_info = None
     template_css_path = None
+    template_extra_path = None
+    template_extra_text = ""
+    css_choice = "keep" if tc.get("css_file") else "drop"
+    css_extra_choice = "keep" if tc.get("css_extra_file") else "drop"
     if tc.get("css_file"):
         tp = Path(resolve_against(tc["css_file"], plan_dir))
         if not tp.is_file():
             raise PlanError("template css file not found: %s" % tc["css_file"])
         template_css_path = tp.resolve()
-        template_text = tp.read_text(encoding="utf-8").rstrip()
-        # A finished-volume reference is authoritative for styling. Do not
-        # append the skill's bundled CSS on top of it (or let that base
-        # override template rules). Per-book extra_css and auto font-face
-        # declarations are appended below only when needed.
-        css_text = template_text + "\n"
-        template_css_info = {"file": str(tp), "sources": tc.get("css_sources", []),
-                             "order": "finished-volume CSS only, auto font faces, extra_css"}
-        notes.append("using finished-volume template CSS (%d source files); bundled style.css not appended"
-                     % len(tc.get("css_sources", [])))
+        base_css_text = tp.read_text(encoding="utf-8").rstrip() + "\n"
+    if tc.get("css_extra_file"):
+        exp = Path(resolve_against(tc["css_extra_file"], plan_dir))
+        if not exp.is_file():
+            raise PlanError("template extra css file not found: %s" % tc["css_extra_file"])
+        template_extra_path = exp.resolve()
+        rec = (plan.get("template_confirmations") or {}).get("css")
+        if (not isinstance(rec, dict) or not str(rec.get("user_said") or "").strip()
+                or rec.get("style") not in ("keep", "drop", "builtin") or rec.get("extra") not in ("keep", "drop")):
+            raise PlanError(
+                "missing template CSS decision: template has style.css and style-extra.css. "
+                "Ask the user whether to keep style.css content and whether to keep style-extra.css content, "
+                "then run: template-css <plan> --style keep|drop|builtin --extra keep|drop --user-said \"<actual reply>\"")
+        css_choice = rec["style"]
+        css_extra_choice = rec["extra"]
+        if css_choice == "drop" and css_extra_choice == "keep":
+            raise PlanError("template CSS choice drop style.css + keep style-extra.css needs another decision: "
+                            "ask whether to use the bundled style.css as base with template style-extra.css, "
+                            "or drop both template CSS files; nothing was silently chosen")
+        if css_choice == "drop":
+            base_css_text = builtin_css_text
+        if css_choice == "builtin":
+            base_css_text = builtin_css_text
+        if css_extra_choice == "keep":
+            template_extra_text = exp.read_text(encoding="utf-8").rstrip() + "\n"
+    if tc.get("css_file") or tc.get("css_extra_file"):
+        template_css_info = {"file": str(template_css_path) if template_css_path and css_choice == "keep" else None,
+                             "sources": tc.get("css_sources", []),
+                             "style_decision": css_choice,
+                             "style_extra_decision": css_extra_choice,
+                             "style_extra_sources": tc.get("css_extra_sources", []),
+                             "style_extra_imported_in_template": bool(tc.get("css_extra_imported_in_base"))}
+        notes.append("template CSS decision: style.css=%s, style-extra.css=%s" % (css_choice, css_extra_choice))
+    base_css_text = _strip_style_extra_imports(base_css_text)
+    existing_template_text = base_css_text + "\n" + template_extra_text
+
     extra_css = plan.get("extra_css") or plan.get("title_css")
+    candidate_blocks = []
     if extra_css:
         ecpath = Path(resolve_against(extra_css, plan_dir))
         if not ecpath.is_file():
             raise PlanError("extra_css file not found: %s" % extra_css)
         extra_text = ecpath.read_text(encoding="utf-8")
-        if not extra_text.strip():
+        if extra_text.strip():
+            # Legacy plans stored the imported finished-volume CSS in extra_css.
+            if template_css_path is None or ecpath.resolve() != template_css_path:
+                candidate_blocks.append(extra_text)
+        else:
             notes.append("extra_css is empty: %s" % extra_css)
-        # Legacy plans stored the imported finished-volume CSS in extra_css.
-        # Do not append it twice or let it override the base template.
-        if template_css_path is None or ecpath.resolve() != template_css_path:
-            css_text = (css_text.rstrip() + "\n\n/* ==== per-book extra styles (extra_css) ==== */\n"
-                        + extra_text.strip() + "\n")
-    # Any user-supplied titleN.ttf / illusN.ttf gets its own font-face and
-    # class.  This covers a title3.ttf found on the title page or extra
-    # reading fonts such as illus2.ttf without editing the reference CSS.
+
+    # Any supplied titleN.ttf / illusN.ttf missing from selected template CSS
+    # gets its candidate @font-face/class; duplicates are filtered below too.
     auto_font_classes = []
     for fn in sorted(fonts):
         m = re.fullmatch(r"(title|illus)(\d+)\.(?:ttf|otf|woff2?|ttc)", fn, re.I)
         if not m:
             continue
-        if re.search(r"url\([^)]*" + re.escape(fn) + r"[^)]*\)", css_text, re.I):
+        if re.search(r"url\([^)]*" + re.escape(fn) + r"[^)]*\)", existing_template_text, re.I):
             continue
         family = m.group(1).lower() + str(int(m.group(2)))
-        css_text = (css_text.rstrip() + "\n\n/* 用户字体槽位: %s */\n"
-                    "@font-face{\n"
-                    '    font-family: "%s";\n'
-                    "    src: url(../Fonts/%s);\n"
-                    "}\n."
-                    "%s{\n    font-family: %s;\n}\n" % (fn, family, fn, family, family))
+        candidate_blocks.append(
+            "/* 用户字体槽位: %s */\n@font-face{\n    font-family: \"%s\";\n"
+            "    src: url(../Fonts/%s);\n}\n.%s{\n    font-family: %s;\n}\n"
+            % (fn, family, fn, family, family))
         auto_font_classes.append({"file": fn, "class": family})
-    css_text = compact_css(css_text)
+
+    new_css_rules, skipped_css_rules = _collect_new_css(candidate_blocks, existing_template_text)
+    style_extra_text = template_extra_text
+    if new_css_rules:
+        style_extra_text = (style_extra_text.rstrip() + "\n\n" if style_extra_text.strip() else "") + "\n\n".join(new_css_rules) + "\n"
+    if style_extra_text.strip():
+        files["OEBPS/Styles/style-extra.css"] = compact_css(style_extra_text).encode("utf-8")
+        css_text = _with_style_extra_import(compact_css(base_css_text))
+    else:
+        css_text = compact_css(base_css_text)
     files["OEBPS/Styles/style.css"] = css_text.encode("utf-8")
-    required_fonts = sorted(set(re.findall(r"\.\./Fonts/([^)\"'\s]+)", css_text)))
-    for fn in re.findall(r"url\([^)]*Fonts/([^)]+)\)", css_text):
+    style_split_info = {
+        "file": "OEBPS/Styles/style-extra.css" if style_extra_text.strip() else None,
+        "rules_added": [r.strip() for r in new_css_rules],
+        "duplicate_rules_skipped": [r.strip() for r in skipped_css_rules],
+        "template_extra_kept": bool(template_extra_text.strip()),
+    }
+    font_css_text = css_text
+    if "OEBPS/Styles/style-extra.css" in files:
+        font_css_text += "\n" + files["OEBPS/Styles/style-extra.css"].decode("utf-8")
+    required_fonts = sorted(set(re.findall(r"\.\./Fonts/([^)\"'\s]+)", font_css_text)))
+    for fn in re.findall(r"url\([^)]*Fonts/([^)]+)\)", font_css_text):
         fn = fn.strip("\"' ")
         if fn and fn not in required_fonts:
             required_fonts.append(fn)
@@ -240,6 +364,7 @@ def build_from_plan(plan_path, subset_fonts=False):
         font_warnings_with_missing = [req for req in required_fonts if req not in fonts]
 
     # ---- standalone divider pages chosen by the user ---------------------
+    validate_divider_naming(plan)
     sections_plan = plan.get("sections", []) or []
     built_section_total = sum(
         1 for s in sections_plan if isinstance(s, dict) and not s.get("omit"))
@@ -270,27 +395,29 @@ def build_from_plan(plan_path, subset_fonts=False):
         if srcp in divider_sources:
             raise PlanError("the same image was selected as a divider twice: %s" % srcp)
         if mode == "epub":
-            name = "divider%02d%s" % (i + 1, image_ext(srcp))
+            if starts_chapter:
+                name = "divider%02d%s" % (i + 1, image_ext(srcp))
+            else:
+                name = d["image_name"]
+            if name in images:
+                raise PlanError("divider image_name conflicts with another output image: %s" % name)
             images[name] = src.read(srcp)
             image_sources[name] = src.actual_name(srcp) or srcp
         else:
-            name = Path(srcp).name
-            if name not in images:
+            original_name = Path(srcp).name
+            if original_name not in images:
                 raise FileNotFoundError("divider missing in loose images: %s" % srcp)
+            if starts_chapter:
+                name = original_name
+            else:
+                name = d["image_name"]
+                if name in images and name != original_name:
+                    raise PlanError("divider image_name conflicts with another loose image: %s" % name)
+                images[name] = images[original_name]
             divider_sources.add(name)
         divider_sources.add(srcp)
-        # v14: DividerNNN starts at Divider000 and has the same number as the
-        # SectionNNN that follows it. A trailing divider has no following
-        # Section, so its slot number is used only after user confirmation.
-        if slot >= built_section_total:
-            trailing_ok = (plan.get("confirmations") or {}).get("trailing_divider_naming")
-            if not (isinstance(trailing_ok, dict) and str(trailing_ok.get("user_said") or "").strip()):
-                raise PlanError(
-                    "divider at the end has no following Section to give it a number. "
-                    "Ask the user how to name this trailing divider; after the reply run: "
-                    "confirm <plan> trailing_divider_naming --user-said \"<the user's actual reply>\"")
         divider_number = slot
-        info_file = "Divider%03d.xhtml" % divider_number
+        info_file = ("Divider%03d.xhtml" % divider_number) if starts_chapter else d["file"]
         if info_file in divider_files:
             raise PlanError("more than one divider would use %s; ask the user for distinct divider names" % info_file)
         divider_files.add(info_file)
@@ -613,6 +740,10 @@ def build_from_plan(plan_path, subset_fonts=False):
     illus_names = []
     illus_pages = []
     contents_illus_file = None
+    contents_illus_files = []
+    lead_indices = [n for n, it in enumerate(illus)
+                    if isinstance(it, dict) and it.get("contents_nav") is True]
+    multi_lead = len(lead_indices) > 1
     for i, item in enumerate(illus):
         output_file = "illus%d.xhtml" % (i + 1)
         contents_nav = False
@@ -632,10 +763,17 @@ def build_from_plan(plan_path, subset_fonts=False):
             contents_nav = item.get("contents_nav", False)
             if not isinstance(contents_nav, bool):
                 raise PlanError("illustrations[%d].contents_nav must be true or false" % i)
-            if contents_nav and custom_file is None:
-                # The illustrated contents lead is its own fixed-name page so
-                # the 目录 entry can point to it before the text contents page.
-                output_file = "contents-illus.xhtml"
+            if contents_nav:
+                if multi_lead:
+                    # Multiple illustrated contents leads are numbered in their
+                    # confirmed illustration order; custom file names must match.
+                    required_name = "contents-illus%03d.xhtml" % (lead_indices.index(i) + 1)
+                    if custom_file is not None and custom_file != required_name:
+                        raise PlanError("multiple contents illustrations use fixed names; illustrations[%d].file must be %s" % (i, required_name))
+                    output_file = required_name
+                elif custom_file is None:
+                    # The single illustrated contents lead keeps its legacy name.
+                    output_file = "contents-illus.xhtml"
         else:
             srcp = item
         if not srcp:
@@ -643,9 +781,7 @@ def build_from_plan(plan_path, subset_fonts=False):
         if output_file in pages or any(p["file"] == output_file for p in illus_pages):
             raise PlanError("illustration output filename is duplicated or reserved: " + output_file)
         if contents_nav:
-            if contents_illus_file is not None:
-                raise PlanError("only one illustration may set contents_nav=true")
-            contents_illus_file = output_file
+            contents_illus_files.append(output_file)
         if mode == "epub":
             name = "co%d%s" % (i + 1, image_ext(srcp))
             images[name] = src.read(srcp)
@@ -663,6 +799,16 @@ def build_from_plan(plan_path, subset_fonts=False):
         if meta["contents_nav"]:
             entry["contents_nav"] = True
         page_order.append(entry)
+    contents_illus_file = contents_illus_files[0] if contents_illus_files else None
+    if multi_lead and contents_illus_files:
+        # All illustrated contents pages sit together, in confirmed order,
+        # immediately at the end of the illustration block (before contents).
+        illus_start = next((n for n, e in enumerate(page_order) if e["kind"] == "illustration"), len(page_order))
+        lead_entries = [e for e in page_order if e["kind"] == "illustration" and e.get("contents_nav")]
+        page_order = [e for e in page_order if not (e["kind"] == "illustration" and e.get("contents_nav"))]
+        after_last_plain = max((n + 1 for n, e in enumerate(page_order) if e["kind"] == "illustration"),
+                               default=min(illus_start, len(page_order)))
+        page_order[after_last_plain:after_last_plain] = lead_entries
     # ---- items (small images etc.) -------------------------------------
     item_names = []
     for n, it in enumerate(plan.get("items", []) or []):
@@ -940,7 +1086,7 @@ def build_from_plan(plan_path, subset_fonts=False):
     # internal EPUB filename is a slot name such as illus1.ttf). Subsetting is
     # an explicit opt-in; never run it or require fontTools by default.
     if subset_fonts:
-        font_subsetting = subset_title_fonts(fonts, pages, css_text, scratch_dir=plan_dir)
+        font_subsetting = subset_title_fonts(fonts, pages, font_css_text, scratch_dir=plan_dir)
         if font_subsetting["errors"]:
             for err in font_subsetting["errors"]:
                 print("FONT SUBSETTING ERROR: " + err, file=sys.stderr)
@@ -1004,6 +1150,8 @@ def build_from_plan(plan_path, subset_fonts=False):
         iid = make_id(name)
         manifest.append('    <item id="%s" href="Fonts/%s" media-type="%s"/>' % (esc_attr(iid), esc_attr(name), media_type_for(name)))
     manifest.append('    <item id="style.css" href="Styles/style.css" media-type="text/css"/>')
+    if "OEBPS/Styles/style-extra.css" in files:
+        manifest.append('    <item id="style-extra.css" href="Styles/style-extra.css" media-type="text/css"/>')
     for ent in page_order:
         fn = ent["file"]
         iid = make_id(fn)
@@ -1137,6 +1285,7 @@ def build_from_plan(plan_path, subset_fonts=False):
         "font_classes_added": auto_font_classes,
         "font_subsetting": font_subsetting,
         "template_css": template_css_info,
+        "style_extra": style_split_info,
         "extra_images": [{"source": r.get("source"), "keep": r.get("keep"), "name": r.get("name")}
                          for r in (plan.get("extra_images") or [])],
         "style_edits_applied": [e["id"] for e in approved_style],
@@ -1145,8 +1294,9 @@ def build_from_plan(plan_path, subset_fonts=False):
         "inline_images": inline_images,
         "illustrations": illus_names,
         "contents_illustration": contents_nav_file,
-        "dividers": [{"file": d["file"], "source": d["source"], "before_section": d["slot"],
-                      "starts_chapter": d["starts_chapter"]}
+        "contents_illustrations": contents_illus_files,
+        "dividers": [{"file": d["file"], "image": d["name"], "source": d["source"],
+                      "before_section": d["slot"], "starts_chapter": d["starts_chapter"]}
                      for d in divider_infos],
         "cover": cover_name,
         "packaged_images": sorted(images),

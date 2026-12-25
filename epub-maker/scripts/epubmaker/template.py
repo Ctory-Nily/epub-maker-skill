@@ -76,6 +76,8 @@ def use_template(plan_path, template_epub, user_said=None, title_mode=None, font
 
     css_parts = []
     css_names = []
+    extra_css_parts = []
+    extra_css_names = []
     for m in pkg["manifest"]:
         if m.get("media_type") == "text/css" or m["href"].lower().endswith(".css"):
             raw = src.read(m["href"]).decode("utf-8")
@@ -83,10 +85,22 @@ def use_template(plan_path, template_epub, user_said=None, title_mode=None, font
             def data_url(mt):
                 data = src.read_from_styles(mt.group(1)) if hasattr(src, "read_from_styles") else None
                 return mt.group(0)
-            css_parts.append(raw)
-            css_names.append(m["href"])
+            if Path(m["href"]).name.lower() == "style-extra.css":
+                extra_css_parts.append(raw)
+                extra_css_names.append(m["href"])
+            else:
+                css_parts.append(raw)
+                css_names.append(m["href"])
+    if not css_parts and extra_css_parts:
+        # A lone style-extra.css has no style.css to import it: treat it as a
+        # normal template stylesheet (documented compatibility branch).
+        css_parts, extra_css_parts = extra_css_parts, []
+        css_names, extra_css_names = extra_css_names, []
     if not css_parts:
         raise PlanError("template EPUB has no CSS")
+    template_extra_present = bool(extra_css_parts)
+    base_has_extra_import = template_extra_present and any(
+        re.search(r"@import\b[^;]*style-extra\.css", raw, re.I) for raw in css_parts)
     base_css_path = Path(__file__).resolve().parent.parent.parent / "assets" / "style.css"
     base_css = base_css_path.read_text(encoding="utf-8") if base_css_path.is_file() else ""
     marker = "/* 仅用于用户逐项确认的正文大写样式（不改变文字本身） */"
@@ -100,6 +114,7 @@ def use_template(plan_path, template_epub, user_said=None, title_mode=None, font
         for name, part in zip(css_names, css_parts)) + "\n")
     css_already_in_base = len(css_parts) == 1 and css_core(combined_css) == css_core(base_css)
     css_file = wd / "template-style.css"
+    css_extra_file = wd / "template-style-extra.css"
     if css_already_in_base:
         # build always starts from assets/style.css; avoid appending the same
         # stylesheet (and every @font-face) a second time.
@@ -114,6 +129,10 @@ def use_template(plan_path, template_epub, user_said=None, title_mode=None, font
         # conflicts.  Older plans may still have extra_css pointing here.
         if str(plan.get("extra_css") or "") in (str(css_file), str(css_file.resolve())):
             plan.pop("extra_css", None)
+    if template_extra_present:
+        css_extra_file.write_text("\n\n".join(
+            "/* ==== template extra css source: %s ==== */\n%s" % (name, part.rstrip())
+            for name, part in zip(extra_css_names, extra_css_parts)) + "\n", encoding="utf-8")
 
     font_dir = Path(resolve_against(plan.get("fonts_dir") or "fonts", wd))
     font_dir.mkdir(parents=True, exist_ok=True)
@@ -183,6 +202,9 @@ def use_template(plan_path, template_epub, user_said=None, title_mode=None, font
         "template": str(Path(template_epub).resolve()),
         "css_sources": css_names,
         "css_file": str(css_file.resolve()) if not css_already_in_base else None,
+        "css_extra_file": str(css_extra_file.resolve()) if template_extra_present else None,
+        "css_extra_sources": extra_css_names,
+        "css_extra_imported_in_base": base_has_extra_import,
         "css_already_in_base": css_already_in_base,
         "fonts_copied": sorted(fonts),
         "title_source": title_page,
@@ -277,6 +299,25 @@ def _cmd_font(args):
     return 0
 
 
+def record_template_css(plan_path, style_mode, extra_mode, user_said):
+    if not str(user_said or "").strip():
+        raise PlanError("需要 --user-said（用户实际回复）")
+    p = Path(plan_path)
+    plan = json.loads(p.read_text(encoding="utf-8"))
+    tc = plan.get("template_clone") or {}
+    if not tc.get("css_extra_file"):
+        raise PlanError("this template has no separate style-extra.css to confirm")
+    if style_mode not in ("keep", "drop", "builtin") or extra_mode not in ("keep", "drop"):
+        raise PlanError("style must be keep/drop/builtin and extra must be keep or drop")
+    if style_mode == "drop" and extra_mode == "keep":
+        raise PlanError("cannot keep template style-extra.css without style.css: ask the user whether to use the bundled style.css as base (re-run with --style builtin --extra keep) or drop both")
+    state = plan.setdefault("template_confirmations", {})
+    state["css"] = {"style": style_mode, "extra": extra_mode, "user_said": user_said}
+    _write(p, plan)
+    print("TEMPLATE CSS CONFIRMED: style=%s extra=%s" % (style_mode, extra_mode))
+    return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="epub_restyle.py")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -292,6 +333,12 @@ def main(argv=None):
     p = sub.add_parser("template-font", help="record confirmed font policy")
     p.add_argument("plan"); p.add_argument("--value", required=True); p.add_argument("--user-said", required=True)
     p.set_defaults(func=_cmd_font)
+    p = sub.add_parser("template-css", help="record whether template style.css / style-extra.css content is kept")
+    p.add_argument("plan")
+    p.add_argument("--style", choices=("keep", "drop", "builtin"), required=True)
+    p.add_argument("--extra", choices=("keep", "drop"), required=True)
+    p.add_argument("--user-said", required=True)
+    p.set_defaults(func=lambda a: record_template_css(a.plan, a.style, a.extra, a.user_said))
     args = ap.parse_args(argv)
     try:
         return args.func(args)

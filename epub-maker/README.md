@@ -194,3 +194,10 @@ Windows 的对应位置是 `%USERPROFILE%\.dsh\skills\epub-maker\`。带上 `SKI
 
 
 模块化说明：v11 把脚本实现拆到 `scripts/epubmaker/`，文档按“总（SKILL.md）→ 分（references/workflow.md 等）→ 细则（template.md、plan-schema.md）”组织。旧入口 `scripts/epub_restyle.py` 保留，命令行与产物不变。`epub-maker-convert` 同理拆为 `scripts/epubmaker_convert/`，细则在 `references/workflow.md`。
+
+## v16 最新调整（隔页命名、多目录图、style-extra.css）
+
+- **非章节起始隔页**：包括正文前、正文中、正文末的单独图片隔页，`starts_chapter:false` 时必须向用户确认：放在哪里（`before_section`，0 为正文最前、等于启用 Section 数为正文最后）、`OEBPS/Images/<image_name>`、`OEBPS/Text/<file>`。回复用 `confirm-divider <plan> <index> --before-section N --image-name NAME --xhtml-name NAME.xhtml --user-said "<原话>"` 记录；缺失或不一致 `build` 拒绝。章节起始隔页仍自动用与后续 Section 同号的 `DividerNNN.xhtml`。
+- **多张目录图**：`illustrations[].contents_nav` 可标多张；两张及以上按顺序生成 `contents-illus001.xhtml`、`contents-illus002.xhtml`……，连续放在 `contents.xhtml` 前；NCX/guide 的「目录」指向第一张。单张仍为 `contents-illus.xhtml`。
+- **新增 CSS 分离**：基础 `OEBPS/Styles/style.css` + 本书新增 `OEBPS/Styles/style-extra.css`。新增规则（`extra_css`、自动 `@font-face`/字体类等）先与基础规则规范化去重，剩余的才写入 `style-extra.css`，并在 `style.css` 顶部（`@charset`/已有 `@import` 后）加入 `@import url("style-extra.css");`。无新增不建文件、不加导入。
+- **模板自带双 CSS**：模板有 `style.css` 和 `style-extra.css` 时，`use-template` 报告会列出两者，必须询问用户分别是否保留并运行 `template-css <plan> --style keep|drop|builtin --extra keep|drop --user-said "<原话>"`。拒绝 `style-extra.css` 时成品删除该文件及 `style.css` 中对应 `@import`；后续确有新规则才重新创建。`--style builtin --extra keep` 只有用户另行确认才可用：以技能内置 `style.css` 为基础并导入模板 extra。模板原件不修改。

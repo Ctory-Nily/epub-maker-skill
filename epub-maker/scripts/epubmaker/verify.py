@@ -1,9 +1,9 @@
 """Verify the final EPUB package, links, text and resources."""
 from __future__ import annotations
 
-from .common import ASSETS, Path, VERIFY_REPORT_NAME, _dt, child_elems, ext_of, first_child, image_ext, json, local, normalize_section_text, normalize_summary_text, parse_xml, posixpath, re, resolve_against, split_href, zipfile
+from .common import ASSETS, Path, PlanError, VERIFY_REPORT_NAME, _dt, child_elems, ext_of, first_child, image_ext, json, local, normalize_section_text, normalize_summary_text, parse_xml, posixpath, re, resolve_against, split_href, zipfile
 from .source import Source, canonical, extract_blocks, is_footnote_def, read_package
-from .confirm import _sha256_file, write_json
+from .confirm import _sha256_file, validate_divider_naming, write_json
 
 def verify_from_plan(plan_path):
     plan_path = Path(plan_path).resolve()
@@ -119,11 +119,30 @@ def verify_from_plan(plan_path):
         errors.append("dividers in plan.json is not a list")
         div_plan = []
     expected_dividers = []
+    try:
+        validate_divider_naming(plan)
+    except PlanError as exc:
+        errors.append(str(exc))
+    divider_basenames = set()
+    for d in div_plan:
+        if not isinstance(d, dict):
+            continue
+        if d.get("starts_chapter") is True and isinstance(d.get("before_section"), int) and not isinstance(d.get("before_section"), bool):
+            divider_basenames.add("Divider%03d.xhtml" % d["before_section"])
+        elif isinstance(d.get("file"), str):
+            divider_basenames.add(d["file"])
     for i, d in enumerate(div_plan):
         slot_value = d.get("before_section") if isinstance(d, dict) else None
-        number = (slot_value if isinstance(slot_value, int) and not isinstance(slot_value, bool)
-                  and 0 <= slot_value <= len(enabled_for_div) else len(enabled_for_div))
-        fname = "Divider%03d.xhtml" % number
+        is_start = isinstance(d, dict) and d.get("starts_chapter") is True
+        if is_start:
+            number = (slot_value if isinstance(slot_value, int) and not isinstance(slot_value, bool)
+                      and 0 <= slot_value <= len(enabled_for_div) else len(enabled_for_div))
+            fname = "Divider%03d.xhtml" % number
+        else:
+            fname = d.get("file") if isinstance(d, dict) else None
+        if not isinstance(fname, str) or not fname:
+            errors.append("non-chapter-start divider needs a user-confirmed file name")
+            continue
         fpath = "OEBPS/Text/" + fname
         expected_dividers.append(fname)
         if fpath not in names:
@@ -147,9 +166,19 @@ def verify_from_plan(plan_path):
             else:
                 # Other dividers may share the slot; no text page may sit between.
                 for mid in spine_paths[a + 1:b]:
-                    if not posixpath.basename(mid).startswith("Divider"):
+                    if posixpath.basename(mid) not in divider_basenames:
                         errors.append("%s is not immediately before %s" % (fname, target))
                         break
+    for i, d in enumerate(div_plan):
+        if not isinstance(d, dict) or d.get("starts_chapter") is True:
+            continue
+        fp = "OEBPS/Text/" + str(d.get("file") or "")
+        root = parsed.get(fp)
+        if root is not None:
+            imgs = [el.get("src") for el in root.iter() if local(el.tag) == "img"]
+            expected_img = "../Images/" + str(d.get("image_name") or "")
+            if imgs != [expected_img]:
+                errors.append("%s should reference user-confirmed divider image %s" % (d.get("file"), expected_img))
     if div_plan and not errors:
         # Confirm the divider is a standalone page, never an empty text section.
         for fn in expected_dividers:
@@ -166,12 +195,15 @@ def verify_from_plan(plan_path):
 
     # ---- illustrations, including an optional illustrated contents lead ----
     illus_plan = plan.get("illustrations") or []
-    expected_contents_lead = None
+    expected_contents_leads = []
     if not isinstance(illus_plan, list):
         if illus_plan != "auto":
             errors.append("illustrations in plan.json is not a list")
         illus_plan = []
     expected_illus_files = set()
+    lead_indices = [n for n, it in enumerate(illus_plan)
+                    if isinstance(it, dict) and it.get("contents_nav") is True]
+    multi_lead = len(lead_indices) > 1
     for i, item in enumerate(illus_plan):
         if isinstance(item, dict):
             isp = item.get("source") or item.get("src")
@@ -180,8 +212,13 @@ def verify_from_plan(plan_path):
             if not isinstance(lead, bool):
                 errors.append("illustrations[%d].contents_nav is not true or false" % i)
                 lead = False
-            fn = explicit_file if explicit_file is not None else (
-                "contents-illus.xhtml" if lead else "illus%d.xhtml" % (i + 1))
+            if lead and multi_lead:
+                fn = "contents-illus%03d.xhtml" % (lead_indices.index(i) + 1)
+                if explicit_file is not None and explicit_file != fn:
+                    errors.append("illustrations[%d].file must be %s for multiple contents illustrations" % (i, fn))
+            else:
+                fn = explicit_file if explicit_file is not None else (
+                    "contents-illus.xhtml" if lead else "illus%d.xhtml" % (i + 1))
         else:
             isp, fn, lead, explicit_file = item, "illus%d.xhtml" % (i + 1), False, None
         if not isp:
@@ -225,22 +262,20 @@ def verify_from_plan(plan_path):
                 except Exception as e:
                     errors.append("cannot compare illustration image %s with source: %s" % (packed_name, e))
         if lead:
-            if expected_contents_lead is not None:
-                errors.append("more than one illustration flags contents_nav")
-            expected_contents_lead = fp
+            expected_contents_leads.append(fp)
 
-    if expected_contents_lead is not None:
+    if expected_contents_leads:
         contents_fp = "OEBPS/Text/contents.xhtml"
         if contents_fp not in names or contents_fp not in spine_paths:
             errors.append("contents.xhtml missing while an illustration flags contents_nav")
-        elif expected_contents_lead in spine_paths:
-            idx_lead = spine_paths.index(expected_contents_lead)
-            if idx_lead + 1 >= len(spine_paths) or spine_paths[idx_lead + 1] != contents_fp:
-                errors.append("contents illustration %s is not immediately before contents.xhtml"
-                              % posixpath.basename(expected_contents_lead))
+        elif all(fp in spine_paths for fp in expected_contents_leads):
+            idx_lead = spine_paths.index(contents_fp)
+            n_leads = len(expected_contents_leads)
+            if idx_lead < n_leads or spine_paths[idx_lead - n_leads:idx_lead] != expected_contents_leads:
+                errors.append("contents illustrations must be in confirmed order immediately before contents.xhtml")
         # Both the NCX 目录 entry and OPF guide toc must open the illustrated lead.
         ncx_root = parsed.get("OEBPS/toc.ncx")
-        expected_ncx_src = "Text/" + posixpath.basename(expected_contents_lead)
+        expected_ncx_src = "Text/" + posixpath.basename(expected_contents_leads[0])
         toc_entries = []
         if ncx_root is not None:
             for np in ncx_root.iter():
@@ -482,6 +517,14 @@ def verify_from_plan(plan_path):
 
     # fonts referenced by css
     css = z.read("OEBPS/Styles/style.css").decode("utf-8")
+    extra_path = "OEBPS/Styles/style-extra.css"
+    if extra_path in names:
+        extra_css = z.read(extra_path).decode("utf-8")
+        if not re.search(r'@import\s+(?:url\(\s*)?["\']style-extra\.css["\']\s*\)?\s*;', css, re.I):
+            errors.append("style-extra.css exists but style.css has no @import for it")
+        css = css + "\n" + extra_css
+    elif re.search(r'@import\s+(?:url\(\s*)?["\']style-extra\.css["\']', css, re.I):
+        errors.append("style.css imports style-extra.css but the file is missing")
     for fn in re.findall(r"url\([^)]*Fonts/([^)]+)\)", css):
         fn = fn.strip("\"' ")
         if "OEBPS/Fonts/" + fn not in names:

@@ -1,7 +1,7 @@
 """User-confirmation, naming and output-path gates."""
 from __future__ import annotations
 
-from .common import FONT_HELP_TEXT, FRONT_LABEL_TOKENS, MESSAGE_TITLES, OPTIONAL_CONFIRMATION_TOPICS, POSTSCRIPT_RE, Path, PlanError, SUMMARY_TITLES, USER_CONFIRMATION_TOPICS, WORKDIR_MARKER_NAME, XHTML_LANG, _CTRL, _user_reply, empty_confirmations, hashlib, json, re, resolve_against, unicodedata
+from .common import FONT_HELP_TEXT, FRONT_LABEL_TOKENS, IMAGE_EXTS, MESSAGE_TITLES, OPTIONAL_CONFIRMATION_TOPICS, POSTSCRIPT_RE, Path, PlanError, SUMMARY_TITLES, USER_CONFIRMATION_TOPICS, WORKDIR_MARKER_NAME, XHTML_LANG, _CTRL, _user_reply, empty_confirmations, hashlib, json, re, resolve_against, unicodedata
 
 def is_front_label(label, path):
     lab = (label or "").strip().lower()
@@ -108,6 +108,90 @@ def _filename_part(value, field):
     if not s:
         raise PlanError("naming.%s is empty after removing characters not allowed in filenames" % field)
     return s
+
+_CUSTOM_DIVIDER_XHTML_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*\.xhtml")
+_RESERVED_DIVIDER_FILES = {"cover.xhtml", "title.xhtml", "message.xhtml", "summary.xhtml",
+                           "contents.xhtml", "Postscript.xhtml", "Ebook.xhtml"}
+
+
+def _check_divider_names(d, slot, total):
+    """Validate confirmed custom names for a non-chapter-start divider."""
+    image_name = d.get("image_name")
+    file_name = d.get("file")
+    if not isinstance(image_name, str) or not image_name or Path(image_name).name != image_name or "/" in image_name or "\\" in image_name:
+        raise PlanError("divider needs a plain image_name (no folders): %r" % (image_name,))
+    if any(ord(c) < 32 for c in image_name) or ".." in image_name or not image_name.lower().endswith(tuple(e.lower() for e in IMAGE_EXTS)):
+        raise PlanError("divider image_name must keep a supported image extension and be a safe basename: %r" % image_name)
+    if (not isinstance(file_name, str) or not _CUSTOM_DIVIDER_XHTML_RE.fullmatch(file_name)
+            or ".." in file_name or file_name in _RESERVED_DIVIDER_FILES
+            or re.fullmatch(r"(?:illus\d+|Section\d+|Divider\d+|contents-illus\d*)\.xhtml", file_name)):
+        raise PlanError("divider needs a safe, non-reserved .xhtml basename for --xhtml-name: %r" % (file_name,))
+    record = d.get("naming_confirmation")
+    if (not isinstance(record, dict) or not str(record.get("user_said") or "").strip()
+            or record.get("image_name") != image_name or record.get("file") != file_name
+            or record.get("before_section") != slot):
+        raise PlanError(
+            "divider at index needs user-confirmed placement, image_name and xhtml name. Ask the user "
+            "where to put this non-chapter-start divider (before_section), what image filename it should have, "
+            "and what its XHTML filename should be; then run: confirm-divider <plan> <index> "
+            "--before-section N --image-name NAME --xhtml-name NAME.xhtml --user-said \"<actual reply>\". "
+            "For a non-chapter-start divider at before_section %d the names must not be guessed." % slot)
+    return {"before_section": slot, "image_name": image_name, "file": file_name}
+
+
+def validate_divider_naming(plan):
+    """Each non-chapter-start divider must carry a recorded custom naming decision."""
+    ds = plan.get("dividers") or []
+    if not isinstance(ds, list):
+        raise PlanError("dividers must be a list")
+    total = sum(1 for s in (plan.get("sections") or []) if isinstance(s, dict) and not s.get("omit"))
+    seen_files, seen_images = set(), set()
+    for i, d in enumerate(ds):
+        if not isinstance(d, dict):
+            raise PlanError("dividers[%d] must be an object" % i)
+        starts = d.get("starts_chapter", False)
+        if starts is True:
+            continue
+        slot = d.get("before_section")
+        if isinstance(slot, bool) or not isinstance(slot, int) or not 0 <= slot <= total:
+            raise PlanError("dividers[%d].before_section must be an integer in 0..%d" % (i, total))
+        names = _check_divider_names(d, slot, total)
+        if names["file"] in seen_files:
+            raise PlanError("divider XHTML filenames must be unique: %s" % names["file"])
+        if names["image_name"].lower() in seen_images:
+            raise PlanError("divider image filenames must be unique: %s" % names["image_name"])
+        seen_files.add(names["file"])
+        seen_images.add(names["image_name"].lower())
+    return True
+
+
+def record_divider_naming(plan_path, index, image_name, xhtml_name, before_section, user_said):
+    reply = _user_reply(user_said)
+    p = Path(plan_path)
+    plan = json.loads(p.read_text(encoding="utf-8"))
+    ds = plan.get("dividers") or []
+    if isinstance(index, bool) or not isinstance(index, int) or not 0 <= index < len(ds):
+        raise PlanError("divider index is out of range")
+    d = ds[index]
+    if not isinstance(d, dict):
+        raise PlanError("dividers[%d] must be an object" % index)
+    if d.get("starts_chapter", False) is True:
+        raise PlanError("chapter-start divider keeps automatic DividerNNN naming; only non-chapter-start dividers need confirm-divider")
+    total = sum(1 for s in (plan.get("sections") or []) if isinstance(s, dict) and not s.get("omit"))
+    if before_section is None:
+        before_section = d.get("before_section")
+    if isinstance(before_section, bool) or not isinstance(before_section, int) or not 0 <= before_section <= total:
+        raise PlanError("--before-section must be an integer in 0..%d" % total)
+    d["before_section"] = before_section
+    d["image_name"] = image_name
+    d["file"] = xhtml_name
+    d["naming_confirmation"] = {"before_section": before_section, "image_name": image_name,
+                                "file": xhtml_name, "user_said": reply}
+    _check_divider_names(d, before_section, total)
+    p.write_text(json.dumps(plan, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print("DIVIDER CONFIRMED #%d: before_section=%d image=%s xhtml=%s" % (
+        index, before_section, image_name, xhtml_name))
+    return True
 
 def format_volume(value):
     """Return the padded Arabic / canonical Roman volume marker."""

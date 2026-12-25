@@ -184,3 +184,9 @@ python scripts/epub_restyle.py verify "<work>/plan.json"
 ## 配套 Skill：简繁转换
 
 需要把已有中文 EPUB 转为繁体、简体或台湾/香港用字时，使用独立的 `epub-maker-convert` skill。它只通过 OpenCC 转换书里呈现给读者的文字；保留原版式、图片、字体、目录链接，不翻译不润色，不覆盖原书。它不代替本 skill 的模板重排：需要模板时先用本 skill 生成成品并通过 `verify`，再把成品的新副本交给 `epub-maker-convert`。常用配置为 `s2t`/`t2s`/`s2tw`/`s2twp`/`s2hk`；`s2twp`/`tw2sp` 会同时转换地区用词，应事先向用户说明。
+
+## v16 隔页命名、多目录图、CSS 拆分
+
+1. **所有 `starts_chapter:false` 的隔页**（正文前、中、文末）都要逐张提问：位置（`before_section`）、`image_name`（如 `map.jpg`）、`file`（如 `Map.xhtml`），不能套用默认 `DividerNNN.xhtml`。收到回复用 `confirm-divider` 记录，`build` 校验记录与当前值一致和文件名不冲突。`starts_chapter:true` 仍按后续 Section 自动编号。
+2. **目录图**：多张候选要问是否都分别成页、顺序；同意后 `contents_nav:true` 的多张按顺序生成 `contents-illus001.xhtml`、`002`……，全部连续排在 `contents.xhtml` 前，NCX/guide 目录入口指向第一张。单张仍为 `contents-illus.xhtml`；不要擅自把普通彩页设成目录图。
+3. **CSS**：模板普通 CSS 合并进基础 `style.css`，模板 `style-extra.css` 单独保留；模板两者都有时先 `template-css` 问是否保留 style.css / style-extra.css 内容。本书新增样式去重后写成品 `style-extra.css`，基础 `style.css` 顶部用 `@import url("style-extra.css");` 导入。无新增不建文件。模板原 EPUB 不修改。

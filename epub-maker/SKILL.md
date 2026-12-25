@@ -62,6 +62,29 @@ description: Use when 用户要把一本中文 EPUB、TXT + 图片散件或同�
     - 源书的无标题正文页且不在原 TOC 里，若位于第一个正式章节正文之前，通常应独立成文，放在正文最前（`Section000.xhtml` 起，后续 Section/Divider 编号顺延），并建议列入目录后由用户决定显示标题；这只是候选，必须向用户确认标题、序号与是否纳入目录，不得擅自合并或丢弃。详见 `references/workflow.md`。
 - `<p>` 以全角空格缩进且内容只有 `──`/`…` 等符号时，是正文叙述或停顿，不得因为字符都是装饰符就改成 `biaoti1` 分隔符；只有明确 class 或未缩进的独立装饰符才算分隔符（v15 修复）。例如 `<p>　　──……</p>` 只清掉段首两个 `　` 后成为普通 `<p>──……</p>`，不添加 `biaoti1` 或上下空行段。分隔符判定必须对清理前原文作出并随归一化块保留，不能在清理后重新判定。
 
+## v16 补充规则（优先于上文旧描述）
+
+- **非章节起始隔页必须逐张确认位置和两个名字。** `dividers[].starts_chapter: false` 的图片，不论在正文前、正文中还是正文末尾，都不得使用默认 `dividerNN`/`DividerNNN`。先向用户展示源图、预览和候选位置，并明确问：①放在正文最前、第几个 Section 之前还是正文最后；②成品 `OEBPS/Images/` 图片文件名；③成品 `OEBPS/Text/` XHTML 文件名。得到真实回复后运行：
+
+  ```powershell
+  python scripts/epub_restyle.py confirm-divider "<work>/plan.json" <0-based index> --before-section <N> --image-name "<map.jpg>" --xhtml-name "<Map.xhtml>" --user-said "<用户原话>"
+  ```
+
+  `before_section=0` 是正文最前，等于启用 Section 数时为正文最后。命令会把三个值和用户原话写入该隔页的 `naming_confirmation`；缺字段、缺记录或记录与当前值不符时 `build` 拒绝。旧的 `trailing_divider_naming` 确认已被此规则取代。`starts_chapter: true` 的章节起始隔页仍自动用与后续 `SectionNNN` 对应的 `DividerNNN.xhtml`，不需要这个确认。
+- **多张目录图**：`illustrations[].contents_nav` 可标多张。两张及以上时，按 `illustrations` 的顺序生成 `contents-illus001.xhtml`、`contents-illus002.xhtml`…，全部连续放在文字 `contents.xhtml` 前；用户必须确认是否都做成目录图页、顺序如何。NCX/guide 的「目录」只指向第一张。只有一张且已确认是目录图时仍叫 `contents-illus.xhtml`。用户拒绝多张时按回复只选一张或全部改为普通彩页。
+- **新增 CSS 独立成 `style-extra.css`。** 有模板时基础是模板的 `style.css`（多个普通 CSS 仍合并到这里）；没有模板时基础是内置 `assets/style.css`。本书新增的 `extra_css`、副封面/其他页专用规则、自动补的 `@font-face`/`.font` 规则，先与基础 CSS（以及保留的模板 `style-extra.css`）逐条规范化去重；相同规则不重复写。其余新增规则写入成品 `OEBPS/Styles/style-extra.css`，并把 `@import url("style-extra.css");` 放在成品 `style.css` 开头（`@charset`/已有 `@import` 之后、普通规则之前）。无新增则不创建空文件、不添加导入。`@import` 位置使模板规则在同优先级冲突中优先。
+- **模板已有 `style.css` 和 `style-extra.css` 时**，先看 `template-report.md` 并询问用户分别是否保留两份内容；回复后运行：
+
+  ```powershell
+  python scripts/epub_restyle.py template-css "<work>/plan.json" --style keep|drop|builtin --extra keep|drop --user-said "<用户原话>"
+  ```
+
+  - 都保留：成品保留两份，确保 `style.css` 顶部有效导入，新增规则追加到已有 `style-extra.css` 并去重。
+  - 保留 `style.css`、不保留 `style-extra.css`：从成品 `style.css` 删除指向它的 `@import`，移除模板 `style-extra.css`；若之后有全新规则，再创建只含新规则的 `style-extra.css` 并恢复导入。
+  - `--style builtin --extra keep`：必须再向用户确认后使用，表示不用模板 `style.css`，以技能内置 `style.css` 为基础并导入保留的模板 `style-extra.css`。不得自动选择这个分支。
+  - 两份都不保留：--style drop --extra drop，使用内置兜底 CSS。只删成品/工作副本，不改原模板 EPUB。缺该确认时 `build` 拒绝。
+  - 只有 `style.css` 的模板无需问此问题；只有 `style-extra.css` 的模板按普通 CSS 合并为 `style.css`；模板导入缺失文件或其他异常会在模板报告列出，先问用户处理方式，不静默删无关导入。
+
 ## 确认闸门（强制，先于任何编辑）
 
 **`inspect-*` 成功、报告写好或用户最初给了输入/输出路径，都不是开始定案或构建的许可。** 报告和 `plan.json` 只是草案；确认闸门未通过就停下。

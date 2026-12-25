@@ -197,3 +197,10 @@ loose 模式（build 从 blocks 文件读取）：
 - `verify` 比较正文用去空白的 canonical 文本（排版空白不算文字差异）；内容或段落词的差异会报 `TEXT CHANGED` / `TEXT MISMATCH`。不要通过修改校验或源文来消除报错。
 - `verify` 成功时在工作目录写 `verify-report.json`（含 `status`、输出 EPUB 的绝对路径、SHA-256、字节数）；之后成品被修改或重新验证失败，旧报告不能作为清理凭据。`inspect-epub` / `inspect-loose` 还在工作目录写 `.epub-maker-workdir.json`，供 `cleanup` 识别由本工具创建的目录。
 - `cleanup <plan.json> --dry-run` 不删任何东西；它打印工作目录绝对路径、文件数、占用空间、`CLEANUP IMPACT` 删除影响，并在 `FILES TO DELETE (N):` 后逐个列出所有待删文件的完整绝对路径。制作或修改 EPUB 完成后，必须把删除影响和完整文件清单一起发给用户，并暂停等待真实回复。仅用户明确同意删除清单中的全部文件时，才把用户原话传给 `cleanup <plan.json> --user-said "<用户原话>"`；不同意、只同意保留部分或未回复时保留全部文件，不执行删除。它拒绝未带标记的目录、工作目录内含成品、缺失/非 PASS 验证报告、输出路径不符或成品哈希与已验证值不同；原书、成品、用户原字体与工作目录之外的文件不受影响。清理后工作目录内的 `plan.json`/`blocks/`/图片等中间产物都会消失，成品仍在原输出路径。
+
+## v16 字段补充
+
+- `dividers[i]` 的 `starts_chapter:false` 必须是 `{"source":"...","before_section":N,"starts_chapter":false,"image_name":"map.jpg","file":"Map.xhtml","naming_confirmation":{"user_said":"用户原话","before_section":N,"image_name":"map.jpg","file":"Map.xhtml"}}`。通过 `confirm-divider <plan> <i> --before-section N --image-name map.jpg --xhtml-name Map.xhtml --user-said "..."` 写入。位置可取 0..启用 Section 数；文件名必须安全 basename、唯一、不冲突。`naming_confirmation` 缺失或与当前字段/starts_chapter 不符时 `build` 拒绝。
+- `illustrations[].contents_nav:true` 可多张：按 `illustrations` 顺序为 `contents-illus001.xhtml`、`contents-illus002.xhtml`…；`build-report.json` 的 `contents_illustrations` 为列表，`contents_illustration` 为第一张（兼容旧字段）；NCX/guide 指第一张。
+- `template_clone.css_extra_file`、`css_extra_sources` 记录模板独立的 `style-extra.css`；`template_confirmations.css` 记录 `style`（keep/drop/builtin）、`extra`（keep/drop）、`user_said`。`build-report.json.style_split` 记录 `file`、`rules_added`、`duplicate_rules_skipped`、`template_extra_kept`。`build-report.json.style_split`/`template_css` 可核对。
+- `extra_css` 现在写入 `OEBPS/Styles/style-extra.css`（若模板/基础已有完全相同规则则跳过），不再直接追加到 `style.css`；无任何新增时不产生该文件、不添加 `@import`。

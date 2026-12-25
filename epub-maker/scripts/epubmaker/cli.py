@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from .common import OPTIONAL_CONFIRMATION_TOPICS, Path, PlanError, USER_CONFIRMATION_TOPICS, argparse, default_workdir, sys
-from .confirm import record_user_confirmations, set_output_name
+from .confirm import record_divider_naming, record_user_confirmations, set_output_name
 from .japanese import configure_japanese, confirm_style_edits, inspect_japanese, propose_style_edits
 from .inspect import inspect_epub, inspect_loose
 from .build import build_from_plan
@@ -11,12 +11,12 @@ from .cleanup import cleanup_workdir
 
 def main(argv=None):
     raw_argv = list(sys.argv[1:] if argv is None else argv)
-    if raw_argv and raw_argv[0] in ("use-template", "template-title", "template-font"):
+    if raw_argv and raw_argv[0] in ("use-template", "template-title", "template-font", "template-css"):
         from .template import main as template_main
         return template_main(raw_argv)
     ap = argparse.ArgumentParser(
         description="epub-maker helper (Python stdlib only)",
-        epilog="template commands: use-template, template-title, template-font (see SKILL.md; pass --help after use-template works)",
+        epilog="template commands: use-template, template-title, template-font, template-css (see SKILL.md; pass --help after use-template works)",
     )
     sub = ap.add_subparsers(dest="cmd", required=True)
 
@@ -47,6 +47,14 @@ def main(argv=None):
     p.add_argument("--user-said", default=None, metavar="REPLY",
                    help="the user's actual reply after seeing the FILENAME/OUTPUT preview; "
                         "use alone, without --dir")
+
+    p = sub.add_parser("confirm-divider", help="record user-confirmed placement, image name and XHTML name for a non-chapter-start divider")
+    p.add_argument("plan")
+    p.add_argument("index", type=int, help="0-based index of the entry in plan.dividers")
+    p.add_argument("--before-section", type=int, default=None, help="confirmed position: 0=body start, N=after last section")
+    p.add_argument("--image-name", required=True, help="confirmed output image basename, e.g. map.jpg")
+    p.add_argument("--xhtml-name", required=True, help="confirmed output XHTML basename, e.g. Map.xhtml")
+    p.add_argument("--user-said", required=True, metavar="REPLY")
 
     p = sub.add_parser("build", help="build the templated EPUB from a confirmed plan.json")
     p.add_argument("plan")
@@ -110,6 +118,13 @@ def main(argv=None):
             set_output_name(args.plan, output_dir=args.output_dir, user_said=args.user_said)
         except PlanError as e:
             print("NAME ERROR: " + str(e), file=sys.stderr)
+            return 2
+    elif args.cmd == "confirm-divider":
+        try:
+            record_divider_naming(args.plan, args.index, args.image_name, args.xhtml_name,
+                                  args.before_section, args.user_said)
+        except PlanError as e:
+            print("DIVIDER CONFIRM ERROR: " + str(e), file=sys.stderr)
             return 2
     elif args.cmd == "build":
         try:
