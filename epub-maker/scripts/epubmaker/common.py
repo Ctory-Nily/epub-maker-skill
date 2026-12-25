@@ -142,11 +142,15 @@ def normalize_body_blocks(blocks):
             continue
         nb = dict(b)
         if kind in ("heading", "para", "subhead", "footnote_def"):
-            if kind == "para" and is_separator_block(b):
-                # Preserve the template's decorative star/diamond separator
-                # and its intentional full-width spacing.
-                result.append(nb)
-                continue
+            if kind == "para":
+                separator = is_separator_block(b)
+                nb["_is_separator"] = separator
+                nb["_literal_para"] = not separator
+                if separator:
+                    # Preserve the template's decorative star/diamond separator
+                    # and its intentional full-width spacing.
+                    result.append(nb)
+                    continue
             if "text" in b:
                 nb["text"] = normalize_section_text(b.get("text", ""))
             if "html" in b:
@@ -248,6 +252,12 @@ def is_separator_block(block):
     """
     if block.get("kind") != "para":
         return False
+    # normalize_body_blocks records the verdict made on the ORIGINAL text.
+    # Its later whitespace cleanup removes the leading 　 that protected an
+    # indented narrative line such as "　　──……"; never re-classify the
+    # already-normalized copy as an ornament-only divider.
+    if block.get("_literal_para") or block.get("_is_separator"):
+        return bool(block.get("_is_separator"))
     cls = block.get("orig_class") or ""
     if re.search(r"(?i)(asterisk|separator|divider|ornament|dinkus|scene[-_ ]?break)", cls):
         return True

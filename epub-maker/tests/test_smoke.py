@@ -249,6 +249,7 @@ def make_source_epub(path, title_only_message=False):
         '<p class="asterisk">＊　＊　＊</p>'
         '<p>◆　◇　◆</p>'
         '<p>……</p>'
+        '<p>　　──……</p>'
         '<p>第四段，<em>保留的强调</em>。</p>'
         '<p>　　１９３１年<span class="tcy">12</span>月<span class="tcy">31</span>日　傍晚</p>'
         '<p>　　ＢＡＣＣＡＮＯ！是英文。</p>'
@@ -514,6 +515,8 @@ def test_epub_mode():
         assert '<p class="biaoti1">＊　＊　＊</p>' in sec
         assert '<p class="biaoti1">◆　◇　◆</p>' in sec
         assert '<p>……</p>' in sec
+        assert '<p>──……</p>' in sec
+        assert '<p class="biaoti1">──……</p>' not in sec
         assert '<em>保留的强调</em>' in sec and "第一段：甲 &amp; 乙 &lt;丙&gt;。" in sec
         assert "</p>\n\n    <p" in sec, "top-level正文 tags must be separated by a blank line"
         assert '<a class="duokan-footnote" epub:type="noteref" href="#note1" id="note_ref1">' in sec
@@ -1188,6 +1191,18 @@ def check_v13_section_indent():
     assert inline6 == "　　<emphasis>生乃所應恐怖的肉親</emphasis>"
     inline_blank = mod.normalize_body_inline_html("　　<br/>")
     assert inline_blank == "<br/>"
+    # v15: classification must survive the later whitespace cleanup. An
+    # indented narrative line is normalized, then rendered as a normal <p>;
+    # the normalized copy must not be re-labelled as a decorative divider.
+    ornament = [{"kind": "para", "text": "　　──……", "html": "　　──……", "orig_class": ""}]
+    normalized_ornament = mod.normalize_body_blocks(ornament)
+    assert normalized_ornament[0]["text"] == "──……"
+    assert normalized_ornament[0]["_is_separator"] is False
+    assert mod.is_separator_block(normalized_ornament[0]) is False
+    genuine = [{"kind": "para", "text": "＊　＊　＊", "html": "＊　＊　＊", "orig_class": ""}]
+    normalized_genuine = mod.normalize_body_blocks(genuine)
+    assert normalized_genuine[0]["_is_separator"] is True
+    assert mod.is_separator_block(normalized_genuine[0]) is True
     # Summary/contents retain their pre-v13 cleaning behavior.
     assert mod.normalize_summary_text("　　　　X　Y") == "X　Y"
     print("V13 SECTION LEADING INDENT TEST: PASS")
