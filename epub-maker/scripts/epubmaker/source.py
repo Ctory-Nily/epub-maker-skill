@@ -373,4 +373,5 @@ def blocks_text(blocks):
     return "".join(b.get("text", "") for b in blocks if b.get("kind") != "image")
 
 def canonical(text):
-    return re.sub(r"\s+", "", text or "")
+    # v18 serializes both ASCII & and fullwidth ＆ as &amp; (visible "&").
+    return re.sub(r"\s+", "", text or "").replace("＆", "&")

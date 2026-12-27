@@ -185,6 +185,24 @@ def heading_fallback_confirmed(plan):
 def esc_text(s):
     return (s or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
+_AMP_ENTITY_RE = re.compile(r"&(?:#[0-9]+|#x[0-9A-Fa-f]+|[A-Za-z][A-Za-z0-9]+);")
+
+def normalize_xml_ampersands(text):
+    """v18: emit ASCII & and fullwidth ＆ as &amp; in serialized output.
+
+    Existing character references are kept as-is so a second pass is a no-op.
+    This is a serialization rule: XML parsers expose both spellings as "&".
+    """
+    s = (text or "").replace("＆", "&amp;")
+    out = []
+    pos = 0
+    for m in _AMP_ENTITY_RE.finditer(s):
+        out.append(re.sub(r"&(?!#(?:[0-9]+|x[0-9A-Fa-f]+);)", "&amp;", s[pos:m.start()]))
+        out.append(m.group(0))
+        pos = m.end()
+    out.append(re.sub(r"&(?!#(?:[0-9]+|x[0-9A-Fa-f]+);)", "&amp;", s[pos:]))
+    return "".join(out)
+
 def esc_attr(s):
     return html.escape(_CTRL.sub("", s or ""), quote=True)
 

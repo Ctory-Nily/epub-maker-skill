@@ -154,3 +154,9 @@ Text/contents-illus.xhtml    ← 可选的目录图（确认目录是图片时�
 - 新增规则写 `style-extra.css`，基础 `style.css` 保持模板；去重按规范化规则比较。导入必须在普通规则之前，同优先级冲突由后出现的模板 `style.css` 规则胜出。
 - `starts_chapter:false` 的隔页不是固定 `DividerNNN.xhtml`：必须先问用户确认位置、`image_name` 和 `file`（`confirm-divider`），不要自行命名。
 - `contents_nav` 多张时，按确认顺序生成 `contents-illus001.xhtml`、`contents-illus002.xhtml`…（单张仍 `contents-illus.xhtml`），连续放在 `contents.xhtml` 前，目录入口指第一张。
+
+## v18 补充规则
+
+- 成品 XHTML、`content.opf`、`toc.ncx` 中的半角 `&` 和全角 `＆` 统一序列化为 `&amp;`，所有文本和属性位置都要满足；现有合法实体不重复转义。
+- 正文内嵌图片块上方不得紧邻任何 `<p><br /></p>` 空行段；只清图片上方，独立成页图片页不改，图片下方原有规则不变。
+

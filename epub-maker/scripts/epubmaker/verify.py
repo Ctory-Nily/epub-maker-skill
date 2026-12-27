@@ -66,6 +66,17 @@ def verify_from_plan(plan_path):
             except Exception as e:
                 errors.append("XML parse failed %s: %s" % (n, e))
 
+    # v18: serialized markup must use &amp; for both ASCII & and fullwidth ＆.
+    for n in sorted(n for n in parsed if n.endswith((".xhtml", ".opf", ".ncx"))):
+        raw = z.read(n).decode("utf-8")
+        if "＆" in raw:
+            errors.append("raw fullwidth ampersand remains in %s; serialize as &amp;" % n)
+        if re.search(r"&(?!#[0-9]+;|#x[0-9A-Fa-f]+;|[A-Za-z][A-Za-z0-9]+;)", raw):
+            errors.append("raw ampersand remains in %s; serialize as &amp;" % n)
+        if re.search(r"(?:^|/)Text/(?:Section\d+|Postscript|Ebook)\.xhtml$", n):
+            if re.search(r'<p(?:\s[^>]*)?>\s*<br\s*/?>\s*</p>(?:\s*<p(?:\s[^>]*)?>\s*<br\s*/?>\s*</p>)*\s*<div class="illus duokan-image-single">', raw, re.I):
+                errors.append("blank paragraph remains immediately above inline image in %s" % posixpath.basename(n))
+
     opf = parsed.get("OEBPS/content.opf")
     manifest_hrefs = set()
     spine_paths = []

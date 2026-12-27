@@ -8,6 +8,8 @@ from .render import COVER_BLANK_BODY, EBOOK_BLANK_BODY, MESSAGE_BLANK_BODY, POST
 from .fonts import relabel_anchor_preserving_markup, subset_title_fonts
 from .confirm import compose_epub_filename, sync_metadata_from_naming, validate_naming, validate_divider_naming, write_json
 from .japanese import apply_style_edits_to_blocks, approved_style_edits, require_japanese_decision
+from .common import normalize_xml_ampersands
+from .common import _BLANK_BR_LINE_RE
 
 _STYLE_EXTRA_IMPORT = '@import url("style-extra.css");'
 _STYLE_EXTRA_IMPORT_RE = re.compile(r"@import\b[^;]*style-extra\.css[^;]*;", re.I)
@@ -575,7 +577,18 @@ def build_from_plan(plan_path, subset_fonts=False):
         for fid in note_defs:
             if fid not in note_numbers:
                 notes.append("footnote definition not referenced anywhere in its section: %s" % fid)
-        return out
+        # v18: only inline image blocks in prose: no blank paragraph above.
+        # Keep blank paragraphs after an image and every ordinary paragraph.
+        cleaned = []
+        for idx, line in enumerate(out):
+            if _BLANK_BR_LINE_RE.match(line):
+                j = idx + 1
+                while j < len(out) and _BLANK_BR_LINE_RE.match(out[j]):
+                    j += 1
+                if j < len(out) and out[j].lstrip().startswith('<div class="illus duokan-image-single">'):
+                    continue
+            cleaned.append(line)
+        return cleaned
 
     def collect_epub_blocks(items):
         """Extract source XHTML items in order into template-neutral blocks."""
@@ -1260,6 +1273,17 @@ def build_from_plan(plan_path, subset_fonts=False):
         files["OEBPS/Images/" + n] = b
     for n, b in fonts.items():
         files["OEBPS/Fonts/" + n] = b
+
+    # v18: every ampersand in reader-visible markup and its attributes is
+    # serialized as &amp; (including fullwidth ＆, normalized to ASCII &).
+    # Existing character references are kept, so previously escaped text is
+    # never double-escaped.
+    for name in list(files):
+        if name.startswith("OEBPS/") and name.endswith((".xhtml", ".opf", ".ncx")):
+            value = files[name]
+            if isinstance(value, bytes):
+                value = value.decode("utf-8")
+            files[name] = normalize_xml_ampersands(value).encode("utf-8")
 
     # ---- write zip ------------------------------------------------------
     if out_path.exists():

@@ -254,6 +254,8 @@ def make_source_epub(path, title_only_message=False):
         '<p>　　１９３１年<span class="tcy">12</span>月<span class="tcy">31</span>日　傍晚</p>'
         '<p>　　ＢＡＣＣＡＮＯ！是英文。</p>'
         '<p>　　<span class="x">开</span>头　带空格的<span>中间</span>句子。</p>'
+        '<p>半角 &amp; 与全角＆符号。</p>'
+        '<p><br /></p>'
         '<p><img src="../Images/inline2.jpg" alt=""/></p>'
         '<p><br /></p>'
         '<p>图片后面的正文。</p>'
@@ -540,8 +542,12 @@ def test_epub_mode():
         assert '<p>1931年12月31日　傍晚</p>' in sec
         assert '<p>BACCANO！是英文。</p>' in sec
         assert '<p>开头　带空格的中间句子。</p>' in sec
+        assert '<p>半角 &amp; 与全角&amp;符号。</p>' in sec
+        assert '＆' not in sec
         assert '<span' not in sec
         mid_img = '<div class="illus duokan-image-single"><img alt="001" src="../Images/001.jpg"/></div>'
+        before_img = sec[:sec.index(mid_img)].rstrip()
+        assert not before_img.endswith('<p><br /></p>'), "inline image must not have a blank paragraph above"
         after_img = sec.index(mid_img)
         text_after_img = sec.index('<p>图片后面的正文。</p>', after_img)
         assert sec[after_img:text_after_img].count('<p><br /></p>') == 1

@@ -192,3 +192,9 @@ python scripts/epub_restyle.py verify "<work>/plan.json"
 1. **所有 `starts_chapter:false` 的隔页**（正文前、中、文末）都要逐张提问：位置（`before_section`）、`image_name`（如 `map.jpg`）、`file`（如 `Map.xhtml`），不能套用默认 `DividerNNN.xhtml`。收到回复用 `confirm-divider` 记录，`build` 校验记录与当前值一致和文件名不冲突。`starts_chapter:true` 仍按后续 Section 自动编号。
 2. **目录图**：多张候选要问是否都分别成页、顺序；同意后 `contents_nav:true` 的多张按顺序生成 `contents-illus001.xhtml`、`002`……，全部连续排在 `contents.xhtml` 前，NCX/guide 目录入口指向第一张。单张仍为 `contents-illus.xhtml`；不要擅自把普通彩页设成目录图。
 3. **CSS**：模板普通 CSS 合并进基础 `style.css`，模板 `style-extra.css` 单独保留；模板两者都有时先 `template-css` 问是否保留 style.css / style-extra.css 内容。本书新增样式去重后写成品 `style-extra.css`，基础 `style.css` 顶部用 `@import url("style-extra.css");` 导入。无新增不建文件。模板原 EPUB 不修改。
+
+## v18：实体与正文插图上方的空行
+
+- 成品内所有 `&` 与全角 `＆` 都以 `&amp;` 输出，XML 解析后的显示文字为半角 `&`；原有合法实体不重复转义。
+- 仅正文内嵌图片块上方不得保留 `<p><br /></p>` 空行段（多个连续也清除）；独立图片页不受影响，图片下方规则不变。
+
