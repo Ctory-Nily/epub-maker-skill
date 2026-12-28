@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from .common import OPTIONAL_CONFIRMATION_TOPICS, Path, PlanError, USER_CONFIRMATION_TOPICS, argparse, default_workdir, sys
-from .confirm import record_divider_naming, record_user_confirmations, set_output_name
+from .confirm import record_divider_naming, record_separator_style, record_user_confirmations, set_output_name
 from .inspect import inspect_epub, inspect_loose
 from .build import build_from_plan
 from .verify import verify_from_plan
@@ -55,6 +55,11 @@ def main(argv=None):
     p.add_argument("--xhtml-name", required=True, help="confirmed output XHTML basename, e.g. Map.xhtml")
     p.add_argument("--user-said", required=True, metavar="REPLY")
 
+    p = sub.add_parser("confirm-separator", help="record the ONE book separator style chosen by the user")
+    p.add_argument("plan")
+    p.add_argument("style", choices=["biaoti1", "biaoti2", "none"])
+    p.add_argument("--user-said", required=True, metavar="REPLY")
+
     p = sub.add_parser("build", help="build the templated EPUB from a confirmed plan.json")
     p.add_argument("plan")
     p.add_argument("--subset-fonts", action="store_true",
@@ -103,6 +108,12 @@ def main(argv=None):
                                   args.before_section, args.user_said)
         except PlanError as e:
             print("DIVIDER CONFIRM ERROR: " + str(e), file=sys.stderr)
+            return 2
+    elif args.cmd == "confirm-separator":
+        try:
+            record_separator_style(args.plan, args.style, args.user_said)
+        except PlanError as e:
+            print("SEPARATOR CONFIRM ERROR: " + str(e), file=sys.stderr)
             return 2
     elif args.cmd == "build":
         try:

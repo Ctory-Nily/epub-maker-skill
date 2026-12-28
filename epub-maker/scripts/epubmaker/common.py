@@ -545,6 +545,7 @@ OPTIONAL_CONFIRMATION_TOPICS = {
     HEADING_FALLBACK_TOPIC: "源正文没有小标题时，是否允许生成小标题并移除其后的空白段落",
     "trailing_divider_naming": "正文末尾的隔页没有后续 Section 时，确认其 Divider 编号/命名方式",
     "whitespace_layout": "正文普通段落剩余连续多个全角空格的排版方式（先展示给用户确认）",
+    "separator_style": "正文隔断符确认；一本书只能使用用户选定的一个 biaoti1/biaoti2 样式",
 }
 
 _ASCII_WS = re.compile(r"[ \t\r\n\f\v]+")

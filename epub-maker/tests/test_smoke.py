@@ -383,6 +383,10 @@ def test_epub_mode():
     assert r.returncode == 0, r.stderr
     plan = json.loads((out / "plan.json").read_text(encoding="utf-8"))
     assert all(plan["confirmations"][topic]["user_said"] == USER_REPLY for topic in CONFIRM_TOPICS)
+    # A detected separator candidate needs its own explicit, single-style confirmation.
+    r = run("confirm-separator", out / "plan.json", "biaoti1", "--user-said", "隔断符统一用第一种样式。")
+    assert r.returncode == 0, r.stderr
+    assert json.loads((out / "plan.json").read_text(encoding="utf-8"))["separator_style"]["class"] == "biaoti1"
     r = run("build", out / "plan.json")
     assert r.returncode != 0 and not (out / "restyled.epub").exists()
     r = run("confirm", out / "plan.json", "pages", "--user-said", "   ")
@@ -888,6 +892,8 @@ def test_illustrated_contents_lead():
     plan_path.write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
     r = run("confirm", plan_path, *CONFIRM_TOPICS, "--user-said", USER_REPLY)
     assert r.returncode == 0, r.stderr
+    assert r.returncode == 0, r.stderr
+    r = run("confirm-separator", plan_path, "biaoti2", "--user-said", "隔断符全书的写法统一采用第二种样式。")
     assert r.returncode == 0, r.stderr
     r = run("template-title", plan_path, "--value", "custom",
             "--user-said", "副封面采用模板样式，只替换成这本书的文字。")

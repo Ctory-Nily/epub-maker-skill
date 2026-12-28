@@ -88,6 +88,21 @@ def record_user_confirmations(plan_path, topics, user_said):
     write_json(plan_path, plan)
     print("USER CONFIRMATION RECORDED: " + ", ".join(topics))
 
+def record_separator_style(plan_path, class_name, user_said):
+    """Record the single separator style chosen by the user for this book."""
+    reply = _user_reply(user_said)
+    if class_name not in ("biaoti1", "biaoti2", "none"):
+        raise PlanError("separator style must be biaoti1, biaoti2 or none")
+    plan_path = Path(plan_path).resolve()
+    plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    records = plan.setdefault("confirmations", empty_confirmations())
+    if not isinstance(records, dict):
+        raise PlanError("plan.confirmations must be an object")
+    records["separator_style"] = {"user_said": reply}
+    plan["separator_style"] = {"class": class_name, "user_said": reply}
+    write_json(plan_path, plan)
+    print("SEPARATOR STYLE RECORDED: " + class_name)
+
 def _strip_wrapping_brackets(value):
     s = str(value or "").strip()
     for left, right in (("[", "]"), ("【", "】")):

@@ -133,6 +133,8 @@ def build_from_plan(plan_path, subset_fonts=False):
     plan_path = Path(plan_path).resolve()
     plan_dir = plan_path.parent
     plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    separator_style = plan.get("separator_style") or {}
+    separator_class = separator_style.get("class") if isinstance(separator_style, dict) else None
     plan["metadata"] = dict(plan.get("metadata") or {})
     sync_metadata_from_naming(plan)
     mode = plan.get("mode", "epub")
@@ -457,6 +459,14 @@ def build_from_plan(plan_path, subset_fonts=False):
         return '    <div class="illus duokan-image-single"><img alt="%s" src="../Images/%s"/></div>' % (esc_attr(alt), esc_attr(name))
 
     def render_blocks(blocks, heading_style, skip_images=None):
+        if any(b.get("kind") == "para" and is_separator_block(b) for b in blocks):
+            reply = ((plan.get("confirmations") or {}).get("separator_style") or {})
+            if (separator_class not in ("biaoti1", "biaoti2", "none")
+                    or not isinstance(reply, dict)
+                    or not str(reply.get("user_said") or "").strip()):
+                raise PlanError("separator candidates found: show every candidate and the biaoti1/biaoti2 styles "
+                                "to the user, ask which ONE style to use (or to leave them ordinary), then run "
+                                "confirm-separator <plan> <biaoti1|biaoti2|none> --user-said \"<actual reply>\"")
         """heading_style: 'section' (headings are pius1) or 'back' (first heading h4.illus1)."""
         out = []
         first_heading = [True]
@@ -583,8 +593,12 @@ def build_from_plan(plan_path, subset_fonts=False):
                 out.append('    <p>%s</p>' % render_inner(b.get("html", esc_text(b.get("text", "")))))
             elif kind == "para":
                 if is_separator_block(b):
-                    out.append('    <p><br /></p>')
-                    out.append('    <p class="biaoti1">%s</p>' % linkify_html(b.get("html", esc_text(b.get("text", "")))))
+                    if separator_class == "none":
+                        out.append('    <p>%s</p>' % render_inner(b.get("html", esc_text(b.get("text", "")))))
+                    else:
+                        out.append('    <p><br /></p>')
+                        out.append('    <p class="%s">%s</p>' % (separator_class, linkify_html(b.get("html", esc_text(b.get("text", ""))))))
+                        out.append('    <p><br /></p>')
                     out.append('    <p><br /></p>')
                 elif _BLANK_BR_HTML_RE.fullmatch((b.get("html") or "").strip()):
                     out.append('    <p><br /></p>')
