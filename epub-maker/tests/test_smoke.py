@@ -529,12 +529,12 @@ def test_epub_mode():
         assert sec.index('id="note_ref1"') < sec.index('<aside epub:type="footnote" id="note1"')
         assert sec.index('<aside epub:type="footnote" id="note1"') < sec.index('id="note_ref2"')
         assert '<p><br /></p>' not in sec.split('<p class="pius1">第一章 开始</p>', 1)[1].split('<p>第一段', 1)[0]
-        assert '<p>1931年12月31日　傍晚</p>' in sec
+        assert '<p>1931年<span class="tcy">12</span>月<span class="tcy">31</span>日　傍晚</p>' in sec
         assert '<p>BACCANO！是英文。</p>' in sec
-        assert '<p>开头　带空格的中间句子。</p>' in sec
+        assert '<p><span class="x">开</span>头　带空格的中间句子。</p>' in sec
         assert '<p>半角 &amp; 与全角&amp;符号。</p>' in sec
         assert '＆' not in sec
-        assert '<span' not in sec
+        assert '<span class="x">开</span>' in sec and '<span>中间</span>' not in sec
         mid_img = '<div class="illus duokan-image-single"><img alt="001" src="../Images/001.jpg"/></div>'
         before_img = sec[:sec.index(mid_img)].rstrip()
         assert not before_img.endswith('<p><br /></p>'), "inline image must not have a blank paragraph above"
@@ -553,8 +553,8 @@ def test_epub_mode():
         assert 'href="Divider001.xhtml"' in contents and "第二章 继续" in contents
         post = z.read("OEBPS/Text/Postscript.xhtml").decode("utf-8")
         assert '<h4 class="illus1">后记</h4>' in post and "后记里的句子。" in post
-        assert '<p>1931年12月31日　傍晚。</p>' in post
-        assert '<p>后记保留内容　还有BACCANO。</p>' in post and '<span' not in post
+        assert '<p>1931年<span class="tcy">12</span>月<span class="tcy">31</span>日　傍晚。</p>' in post
+        assert '<p>后记<span class="x">保留</span>内容　还有BACCANO。</p>' in post
         assert 'src="../Images/002.jpg"' not in post
         assert z.read("OEBPS/Images/001.jpg") == PSEUDO_JPEG + b"-inline2"
         assert z.read("OEBPS/Images/002.jpg") == PSEUDO_JPEG + b"-inline1"

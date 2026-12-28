@@ -157,9 +157,34 @@ def normalize_contents_markup(markup):
         parts[i] = esc_text(raw)
     return "".join(parts)
 
+def _unwrap_unclassed_spans(markup):
+    """Remove layout-only <span> tags without class, but keep classed spans.
+
+    A classed span may match a CSS effect in the template; its markup is not
+    silently dropped. A future per-item confirmation workflow can propose
+    explicit edits for those spans.
+    """
+    parts = re.split(r"(<[^>]+>)", markup or "")
+    keep_stack = []
+    out = []
+    for part in parts:
+        m = re.match(r"<(/?)\s*span\b([^>]*)>$", part, flags=re.I | re.S)
+        if m:
+            closing, attrs = m.group(1), m.group(2)
+            if closing:
+                keep = keep_stack.pop() if keep_stack else False
+            else:
+                keep = bool(re.search(r"\bclass\s*=", attrs, flags=re.I))
+                keep_stack.append(keep)
+            if keep:
+                out.append(part)
+        else:
+            out.append(part)
+    return "".join(out)
+
 def normalize_body_inline_html(markup):
-    """Unwrap span tags and normalize text nodes; keep all other inline markup."""
-    markup = _SPAN_TAG_RE.sub("", markup or "")
+    """Unwrap unclassed span tags and normalize text nodes; keep classed spans."""
+    markup = _unwrap_unclassed_spans(markup or "")
     parts = re.split(r"(<[^>]+>)", markup)
     texts = []
     for i, part in enumerate(parts):
