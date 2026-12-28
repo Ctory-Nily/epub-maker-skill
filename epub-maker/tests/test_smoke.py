@@ -323,7 +323,8 @@ def test_epub_mode():
     report_text = (out / "report.md").read_text(encoding="utf-8")
     assert "制作信息页" in report_text and "简介页" in report_text
     assert "between_images" in report_text and "隔页" in report_text
-    assert "https://www.likefont.com/" in report_text and "超级字体整合包 XZ" in report_text
+    assert "默认整份嵌入所提供字体" in report_text and "--subset-fonts" in report_text
+    assert "likefont.com" not in report_text.lower() and "acgrip" not in report_text.lower()
     assert (out / ".epub-maker-workdir.json").is_file()
     assert {x["source"] for x in plan["extra_images"]} >= {
         "OEBPS/Images/color1.jpg", "OEBPS/Images/color2.jpg",
@@ -645,7 +646,8 @@ def test_loose_mode():
             "--text", src / "book.txt", "--images", src / "images", "--fonts", src / "fonts", "--out", out)
     assert r.returncode == 0
     loose_report = (out / "report.md").read_text(encoding="utf-8")
-    assert "https://www.likefont.com/" in loose_report and "超级字体整合包 XZ" in loose_report
+    assert "默认整份嵌入所提供字体" in loose_report and "--subset-fonts" in loose_report
+    assert "likefont.com" not in loose_report.lower() and "acgrip" not in loose_report.lower()
     plan = json.loads((out / "plan.json").read_text(encoding="utf-8"))
     assert plan["cover"] == "auto" and plan["illustrations"] == "auto"
     assert [s["title"] for s in plan["sections"]] == ["第一章 起点", "第二章 继续"]

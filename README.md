@@ -10,7 +10,9 @@
 
 ## 开始使用
 
-- 完整流程、强制确认与排版规则见 [SKILL.md](epub-maker/SKILL.md)。
+- 技能入口与硬性边界见 [SKILL.md](epub-maker/SKILL.md)。
+- **逐步制作流程**：[workflow.md](epub-maker/references/workflow.md)。从检查书稿、展示图片、提出确认，到模板选择、编辑计划、构建和验收的完整操作顺序。
+- 其余操作手册：[确认规则](epub-maker/references/confirmations.md) · [计划格式](epub-maker/references/plan-schema.md) · [模板](epub-maker/references/template.md) · [字体与图片](epub-maker/references/fonts.md) · [交付后清理](epub-maker/references/cleanup.md)。
 - 命令、模板位置与当前规则速查见 [epub-maker README](epub-maker/README.md)。
 - 页面骨架在 [templates/pages](epub-maker/templates/pages)，最小整书参考在 [epub-template.epub](epub-maker/templates/book/epub-template.epub)。用户提供的自制成品卷是首选模板。
 - 可编辑的符号清单在 [symbol-rules.json](epub-maker/config/symbol-rules.json)。

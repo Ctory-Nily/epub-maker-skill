@@ -2,61 +2,117 @@
 
 给 DeepSeek Harness 的中文 EPUB 模板重排技能：把已有中文 EPUB，或 TXT + 图片 + 字体散件，换成用户自制成品卷的版式。**只排版，不改写书稿文字。**
 
-## 安装
+## 安装与调用
 
-把此文件夹放入 `%USERPROFILE%\.dsh\skills\epub-maker`，用 `/epub-maker` 调用。只依赖 Python 3 标准库；只有用户明确要求 `--subset-fonts` 时才需要 `fontTools`。
+把整个文件夹放在 `%USERPROFILE%\.dsh\skills\epub-maker`，在 DeepSeek Harness 中用 `/epub-maker` 调用。技能入口是 [SKILL.md](SKILL.md)。手工作为离线命令运行时在技能目录执行下列 `python scripts/epub_restyle.py ...`；通常运行 Python 3，无第三方依赖。只有用户明确要求 `--subset-fonts` 时才需要 `fontTools`。
 
-## 使用
+三种素材请分开准备：
 
-按 `SKILL.md` 的强制流程：检查 → 在回复内嵌全部 `qa-previews` 拼图并纯文字编号询问 → 记录用户真实回复 → 逐项制作 → 预览并经用户确认成品名与目录 → `build` → `verify` → 交付后询问是否清理工作目录。
+| 素材 | 用途 |
+| --- | --- |
+| 待排版的中文 EPUB，或 TXT + 图片散件 | 新书的书稿文字、图片与元数据来源。 |
+| 用户自制成品 EPUB | **首选模板**：CSS、字体槽、目录/副封面结构、版式 class。不会把旧卷正文/简介/彩页当新书内容。 |
+| 用户提供的原字体 | 成品实际使用的字体；默认完整原样嵌入。 |
 
-常用入口：
+没有自制成品时可从 [templates/pages](templates/pages) 和 [templates/book/epub-template.epub](templates/book/epub-template.epub) 起步；那只是骨架，不是自动还原好的高保真模板。
+
+## 制作流程
+
+先读 [SKILL.md](SKILL.md) 的边界，再在每一步按需查阅对应手册：
+
+| 阶段 | 做什么 | 详细说明 |
+| --- | --- | --- |
+| 1. 检查 | `inspect-epub` / `inspect-loose` 建立工作目录；读报告、实际看全部图片，分清源书已有内容和要生成的成品页。 | [制作流程 §1](references/workflow.md)、[报告读法与计划](references/plan-schema.md) |
+| 2. 确认 | 先内嵌工作目录 `images/` 的全部图片预览，再用纯文字编号提问。页面、图片角色、额外小图、命名、出版社按真实回复记录；缺一部分就停下等。 | [确认规则](references/confirmations.md) |
+| 3. 模板与字体 | 可选 `use-template`；读模板报告，逐项确认副封面文字/替换、字体策略、CSS 保留方式；提供并分配字体槽。 | [模板与成品结构](references/template.md)、[字体与图片](references/fonts.md) |
+| 4. 制作 | 编辑 `plan.json`，按源书顺序生成页面、副封面、目录、隔断符、正文、后记、特典；只做已允许的机械清洁。 | [计划格式](references/plan-schema.md)、[模板 CSS/class](references/template.md) |
+| 5. 构建验收 | `name` 预览经用户确认 → `build` → `verify`；读警告，核对封面/副封面、目录、链接、脚注、图片和字体。 | [制作流程 §5–6](references/workflow.md)、[确认规则](references/confirmations.md) |
+| 6. 交付与清理 | 报告实际成品、页数、图片/字体、警告和未用图。交付后才可 `cleanup --dry-run`，展示影响和完整路径，用户明确同意才删除工作目录。 | [交付后清理](references/cleanup.md) |
+
+六份手册是一套：**规则以当前命令和模板为准，不靠历史版本描述。** 任何确认都必须来自用户实际回复，`--user-said` 是流程闸门，不是伪造许可的工具。
+
+## 命令速查
+
+先看真实帮助，别凭记忆拼参数：
 
 ```powershell
-python scripts/epub_restyle.py inspect-epub <中文书.epub> --out <work>
-python scripts/epub_restyle.py confirm <work>/plan.json pages images extras naming publisher --user-said "<用户原话>"
-python scripts/epub_restyle.py confirm-separator <work>/plan.json <biaoti1|biaoti2|none> --user-said "<用户原话>"
-python scripts/epub_restyle.py name <work>/plan.json --dir <目录>
-python scripts/epub_restyle.py name <work>/plan.json --user-said "<用户对 FILENAME/OUTPUT 的原话>"
-python scripts/epub_restyle.py build <work>/plan.json
-python scripts/epub_restyle.py verify <work>/plan.json
-python scripts/epub_restyle.py cleanup <work>/plan.json --dry-run
+python scripts/epub_restyle.py --help
+python scripts/epub_restyle.py <子命令> --help
 ```
 
-散件用 `inspect-loose`；模板操作有 `use-template`、`template-title`、`template-font`、`template-css`。任何确认缺失、用户只说一部分或输出未确认时都必须停下等回复，不臆造 `--user-said`。
+常用调用（在技能目录的 PowerShell 示例，路径/文件名按实际替换）：
+
+```powershell
+# 检查
+python scripts/epub_restyle.py inspect-epub .\书稿.epub --out .\work\book
+python scripts/epub_restyle.py inspect-loose --help
+
+# 用户回复后记录已覆盖的主题
+python scripts/epub_restyle.py confirm .\work\book\plan.json pages images extras naming publisher --user-said "<用户实际回复>"
+python scripts/epub_restyle.py confirm-separator .\work\book\plan.json biaoti1 --user-said "<用户选择全书隔断符样式的原话>"
+
+# 用户指定模板时
+python scripts/epub_restyle.py use-template .\work\book\plan.json .\成品参考.epub
+python scripts/epub_restyle.py template-title .\work\book\plan.json --value template --user-said "<用户原话>"
+python scripts/epub_restyle.py template-font .\work\book\plan.json --value "<字体策略>" --user-said "<用户原话>"
+python scripts/epub_restyle.py template-css .\work\book\plan.json --style keep --extra keep --user-said "<用户原话>"
+
+# 预览并确认成品文件名/位置
+python scripts/epub_restyle.py name .\work\book\plan.json --dir "<成品目录>"
+python scripts/epub_restyle.py name .\work\book\plan.json --user-said "<用户确认 FILENAME/OUTPUT 的原话>"
+
+# 构建与验收
+python scripts/epub_restyle.py build .\work\book\plan.json
+python scripts/epub_restyle.py verify .\work\book\plan.json
+
+# 交付后且再次展示影响、征得同意后
+python scripts/epub_restyle.py cleanup .\work\book\plan.json --dry-run
+python scripts/epub_restyle.py cleanup .\work\book\plan.json --user-said "<用户同意本次清理的原话>"
+```
+
+其他专用操作：`confirm-divider` 记录用户已确认的非章首隔页命名；`template-title`、`template-font`、`template-css` 的含义和允许值见 [确认规则](references/confirmations.md) 与 [模板](references/template.md)。用户未回复或只回复一部分时停止等用户，不拿脚本闸门替代理解。
 
 ## 当前规则（1.00）
 
-- 只有 `p.pius1` 是小标题；`p.biaoti1`、`p.biaoti2` 都是隔断符 class。小标题生成时去首尾空白（含 `　`），最终只清除 `p.pius1` 和后记/特典 `h4` 上下紧邻的空行段。
-- 隔断符逐本确认并在全书统一：把候选和样式给用户看，再用 `confirm-separator` 记录选定的一个 class；未确认时含候选的 `build` 拒绝。也可以明确选择都不加 class。
-- 普通正文与后记：段首最多去两个 `　`，**段尾全部 `　` 去掉**。清理后普通段落中仍有连续多个 `　` 时 `build` 拒绝；把原文与建议展示给用户，按真实回复修改，或用户明确同意保留时 `confirm <work>/plan.json whitespace_layout --user-said "<原话>"`。
-- 小标题可选：用户说没有就不追问不编造，metadata 与文件名只用 `大标题 序号`。
-- 无 class 的 span 去壳；**带 class 的 span 不自动删除**，可能承载模板 CSS 样式，要修改则逐项展示并确认。
-- 符号清单：`config/symbol-rules.json`，可自行增删改。`．`/`‧` 按上下文改间隔号，`╳`→`×`，`♪` 保留并提醒检查字体；其他普通中文标点不动。
-- 没有日文原档对照流程，也不提供简繁转换或日文 span 标注工具。
-- 全角字母数字改 ASCII；全部成品 XHTML、OPF、NCX 的 `&` 与 `＆` 统一为 `&amp;`。成品 XHTML 标签间保留一个空行，CSS 紧凑。
+- **标题 / 隔断符**：只有 `p.pius1` 是小标题，写时去首尾全角空白；`p.biaoti1`、`p.biaoti2` 是全书隔断符样式。先展示候选和模板中的实际样式，用户选定一种（或无）后全书统一，不改符号文字、不编造。未确认候选时 `build` 拒绝。只清除 `p.pius1` 和后记/特典 `h4` 上下紧邻的空行段，不动隔断符上下。
+- **普通段落空白**：正文/后记段首最多去掉两个全角空格 `　`；段尾全角空格清掉。清理后普通段落中仍有连续多个 `　` 时 `build` 拒绝：把原句和建议给用户，按回复改，或用户明确同意保留才记录 `whitespace_layout`。
+- **带 class 的 span**：不自动去壳或删 class；可能承载模板样式。修改前展示原句、拟议改动和影响的 CSS，逐项取得同意。无 class 的纯排版 span 可去壳。
+- **符号清单**：[config/symbol-rules.json](config/symbol-rules.json) 可自行增删改。默认上下文规则为 `．`/`‧` 的间隔号或点号转换、`╳`→`×`、`♪` 保留并提醒检查字体，未列出的异常符号只提示、不擅改。普通中文标点原样保留。
+- **源书已有脚注**：可按模板用 `a.duokan-footnote` 引用 + `aside` 定义 + `duokan-footnote-content` 列表，图标是每本必带的 `../Images/note.png`；不改注文、不新增注释。没有脚注仍打包 `note.png`。
+- **模板 CSS**：用户成品的基础 CSS 优先，不把内置 CSS 叠在它上面。模板有基础+额外两份样式时，先确认再用 `template-css` 记录；模板 extra 和本次新增规则最终在 `OEBPS/Styles/style-extra.css`，由基础 CSS 顶部 `@import`。
+- **小标题可选**：用户说没有就不追问不编造；文件名中用「大标题 + 序号」即可。文件名预览的字段格式见 [计划格式](references/plan-schema.md)。
+- **字体**：默认原样完整嵌入；`--subset-fonts` 是用户明确同意后的可选项，只在成品副本上按槽位子集化，缺字或失败时报告，不通过改字/换字来凑。槽位、模板字体确认与失败处理方法见 [字体与图片](references/fonts.md)。
+- **XML 与排版输出**：全部成品 XHTML、OPF、NCX 的 `&` 和全角 `＆` 输出为 `&amp;` 且不重复转义；XHTML 标签间只留一个空行，CSS 紧凑。全角拉丁字母数字按已规定边界改 ASCII，不改正文意义。
+- **已移除的功能**：没有日文原档对照、简繁转换或日文 span 标注流程。要超出只排版范围的内容改写，说明越界，不用样式操作替代。
 
 ## 模板与资源位置
 
 | 内容 | 位置 |
 | --- | --- |
-| 兜底样式 | `assets/style.css` |
-| 可编辑页面骨架 | `templates/pages/tmp-cover.xhtml`、`tmp-title.xhtml`、`tmp-message1.xhtml`、`tmp-message2.xhtml`、`tmp-summary1.xhtml`、`tmp-contents.xhtml`、`tmp-postscript.xhtml`、`tmp-ebook.xhtml` |
-| 最小整书参考 EPUB | `templates/book/epub-template.epub` |
-| 符号清单 | `config/symbol-rules.json` |
-| 注释图标 | `assets/Images/note.png`（原名、原字节进入每本成品 `OEBPS/Images/note.png`） |
-| 新增样式 | 成品 `OEBPS/Styles/style-extra.css`，由 `style.css` 顶部 `@import`；无新增则不创建 |
+| 强制流程与规则 | [SKILL.md](SKILL.md) |
+| 制作流程手册 | [references/workflow.md](references/workflow.md) |
+| 确认问题、记录命令、闸门 | [references/confirmations.md](references/confirmations.md) |
+| 计划与块的字段形状 | [references/plan-schema.md](references/plan-schema.md) |
+| 成品目录、模板、副封面、CSS、脚注 | [references/template.md](references/template.md) |
+| 字体与图片 | [references/fonts.md](references/fonts.md) |
+| 交付后清理 | [references/cleanup.md](references/cleanup.md) |
+| 兜底基础样式 | [assets/style.css](assets/style.css) |
+| 可编辑页面骨架 | [templates/pages](templates/pages)：`tmp-cover.xhtml`、`tmp-title.xhtml`、`tmp-message1.xhtml`、`tmp-message2.xhtml`、`tmp-summary1.xhtml`、`tmp-contents.xhtml`、`tmp-postscript.xhtml`、`tmp-ebook.xhtml` |
+| 最小整书参考 EPUB | [templates/book/epub-template.epub](templates/book/epub-template.epub) |
+| 符号清单 | [config/symbol-rules.json](config/symbol-rules.json) |
+| 注释图标 | [assets/Images/note.png](assets/Images/note.png)：原名、原字节进入每本成品 `OEBPS/Images/note.png` |
+| 新增样式 | 成品 `OEBPS/Styles/style-extra.css`，基础 CSS 顶部 `@import`；没有新增则不创建 |
 
-用户提供的自制成品卷优先作为模板，仓库模板只是没有指定时的参考。用户书籍、图片、字体和中间产物不写入技能目录。
+用户提供的成品卷/原字体/原书属于用户，不写入技能目录。工作目录和中间产物放运行目录的 `_epub-maker-data/epub/<task>/`（具体用 `--out` 或打印的路径）。
 
-## 交付后清理
+## 验证后清理
 
-只有 `verify` 通过且明确交付成品后，才展示 `cleanup --dry-run` 的删除影响和完整待删路径，询问用户是否删除本次工作目录。用户同意才执行；不同意则全部保留。已交付成品和输入原书不受影响。
+只在 `verify` 通过且成品已交付之后，才展示 `cleanup --dry-run` 的删除影响和完整待删路径，询问是否删除本次**工作目录**。用户明确同意才执行；拒绝或不答就全部保留。已交付成品、输入原书/模板、用户字体、技能目录和其他目录都不删；删后要重建必须重新 inspect。完整边界、回退说明与失败处理见 [交付后清理](references/cleanup.md)。
 
-## 测试
+## 测试与维护
 
 ```powershell
 python tests/test_smoke.py
 ```
 
-测试只用合成书稿与临时最小字体，不访问网络；测试工作目录保留在 `test-work/`。
+测试只用合成书稿与临时最小字体，不访问网络；测试工作目录保留在 `test-work/`。失败时先读失败断言和对应临时目录，不要改测试来迎合错误输出。维护技能先改工作副本、跑完整测试，再同步仓库与技能安装目录。

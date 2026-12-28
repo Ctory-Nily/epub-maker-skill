@@ -526,16 +526,14 @@ VERIFY_REPORT_NAME = "verify-report.json"
 
 FONT_HELP_TEXT = (
     "本技能不自动识别、选择或下载字体。请用户自己提供原字体文件（放到 fonts_dir）；"
-    "用户可用 LikeFont（https://www.likefont.com/）辅助识别、"
-    "超级字体整合包 XZ（https://pan.acgrip.com/?dir=%E8%B6%85%E7%BA%A7%E5%AD%97%E4%BD%93%E6%95%B4%E5%90%88%E5%8C%85%20XZ）下载查找，"
-    "但须自行确认授权；脚本只校验并裁剪用户提供的字体。"
+    "默认整份嵌入所提供字体；只有用户明确要求并用 --subset-fonts 构建时才做子集化。"
 )
 
 USER_CONFIRMATION_TOPICS = {
     "pages": "页面识别、正文顺序，以及制作信息/简介/副封面的去留",
     "images": "封面及每张图片的角色、顺序和未使用图",
-    "extras": "后记/特典的内容、去留，以及是否追加特典",
-    "naming": "作者、书名、卷号与命名选项（台版/日翻、简/繁、自制标签）",
+    "extras": "extra_images 每张额外小图的保留、用途或不用",
+    "naming": "作者、书名、卷号、可选小标题与命名选项（台版/日翻、简/繁、自制标签、追加特典）",
     "publisher": "content.opf 的 dc:publisher 应填写的内容；有模板时先问是否沿用模板的出版社",
 }
 

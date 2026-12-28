@@ -62,7 +62,7 @@ def _sha256_file(path):
     return digest.hexdigest()
 
 def _with_font_help(lines):
-    """Put the two user-provided font lookup hints right below each font reminder."""
+    """Put the user-provided font and embedding guidance below each font reminder."""
     result = []
     for line in lines:
         result.append(line)

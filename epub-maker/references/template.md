@@ -1,0 +1,149 @@
+# 模板与成品结构
+
+模板是你过去的**成品卷**，用它决定这本书怎样呈现。新书的源文、图片和元数据仍来自新书；不要沿用旧卷的文字内容。没有用户成品时，页面骨架在 `templates/pages/tmp-*.xhtml`，最小整书参考在 `templates/book/epub-template.epub`；它们帮助你起步，但不等于已经替用户做了字体、副封面或设计决定。
+
+## 成品目录与书脊
+
+```
+mimetype                          第一项，不压缩，application/epub+zip
+META-INF/container.xml
+OEBPS/
+  content.opf                     元数据、manifest、spine（EPUB2 风格）
+  toc.ncx                          层级/顺序目录
+  Styles/style.css                选定的基础版式
+  Styles/style-extra.css          可选；模板 extra 与本次新规则
+  Fonts/                          用户提供的字体
+  Images/                         成品实际引用的图片；必带 note.png
+  Text/cover.xhtml                封面图页
+  Text/title.xhtml                副封面
+  Text/message.xhtml              制作信息
+  Text/summary.xhtml              简介
+  Text/illus1.xhtml …             彩插，一页一张
+  Text/contents.xhtml             文字目录
+  Text/contents-illus*.xhtml      可选；确认的目录图页
+  Text/DividerNNN.xhtml           确认的章节隔页，独立成页
+  Text/SectionNNN.xhtml           正文，000 起
+  Text/Postscript.xhtml           后记（存在时）
+  Text/Ebook.xhtml                特典（存在时）
+```
+
+- 顺序：封面 → 副封面 → 制作信息 → 简介 → 彩插 → 目录（若有目录图，一张或多张图页在文字目录前）→ 按确认插入的章节隔页和正文 → 后记 → 特典。不要将隔页合并到正文、简介或目录。
+- 用户真的要求省略某页时，才在计划中 `omit`/相应空值；页面缺失、字号难看或想省事不是省略理由。封面缺失、骨架占位都是未完成，必须在交付前补全或向用户说明。
+- `toc.ncx` 包含封面、实际存在的制作信息/简介、彩插入口、目录入口、各章、后记、特典；各章 `starts_chapter: true` 的隔页是目录入口，显示文字用该章标题。未标章首的隔页不占章入口。文字目录页链接各正文节与后记；特典是否显示和确认过的目录图形态按计划生成，不能把已确认的导航结构无缘无故覆盖。
+- `contents_nav` 标记的目录图不属于普通彩页：`plan.illustrations` 中相应对象按确认顺序生成图页，单张 `contents-illus.xhtml`，多张 `contents-illus001.xhtml` 等并放在文字目录之前，`toc.ncx`/guide 的目录入口指到第一张。不要为凑图页把正文彩图设成目录图。若原书只有目录图、没有简介，先提醒用户，仍要确实确认用途。
+
+## 从成品模板复用
+
+```powershell
+python scripts/epub_restyle.py use-template .\work\book\plan.json .\用户成品.epub
+```
+
+它在工作目录里写：
+
+- `template-style.css`：模板多个基础 CSS 按引用顺序合并的副本；若与内置 `assets/style.css` 实质相同，报告会说明采用内置基准；不要把整份再塞进 `extra_css`。
+- `template-style-extra.css`：模板有单独 `style-extra.css` 时的副本。基准与 extra 共存时，必须让用户决定保留方式，再用 `template-css`。
+- 从模板复制到 `fonts_dir` 的字体文件。它们只是模板带出的候选；用户仍需提供/确认本卷要用的原字体，不能用不匹配的字形瞒着做。
+- `template-title-…xhtml`：候选副封面，结构/class/样式都保留，只做已允许的候选文字替换或你传入的 `--replace`。把它逐项给用户核对后定稿，它才是新书的 `title_xhtml`。
+- `template-contents-…xhtml`：目录结构的副本，供 build 沿用标签/样式并重写新书条目。旧卷章名与链接不会当新书内容保留。
+- `template-report.md`：来源、CSS、字体、标题字段替换、模板出版社等总览。先看它再问。
+
+`use-template` 只带入版式、候选副封面/目录结构与字体文件，**不会**把模板旧正文、简介、制作信息、封面或彩页当新书内容。用户给了多模板/旧卷分卷不统一时，先确认以哪一版为准，不混搭类名和字体而破坏视觉。
+
+### 副封面确认
+
+模板副封面常包含多行书名、副标题、卷号、作者、英文名、插画/画师名。核对真实成品图中每个可见字段：与新书相同的保留；需要换的逐项替换；模板有但新书没有对应信息时不编造，问用户是删除/保留还是不采用该设计。
+
+- 采用结构只换字：`use-template ... --replace "旧字=新字"`（可重复），仅替换可见文字节点，标签、class、属性与 CSS 不动。被拆成多个 span 的整串可能不命中，看候选和 `title_replacements`，用精确文本操作并检查。
+- 自行排版：在完整 XHTML 文件设置 `title_xhtml`。以 `templates/pages/tmp-title.xhtml` 为起点也可以；新增 class/字体/尺寸写到单独 `extra_css`，没有模板时不要在 title 中写 inline `style` 或 `<style>` 块（build 会拒绝）。有模板时 build 放宽这个限制为沿用原页，但新排版仍应优先自定义 class，避免把样式散落页面。
+- 确认后记录：
+
+```powershell
+python scripts/epub_restyle.py template-title .\work\book\plan.json --value template --user-said "<用户核对后的原话>"
+# 或自排时 --value custom；用户真正确认的是新副封面的文字与设计
+```
+
+`template-title` 的 `--value` 是决定标签，不是自动校验。不要用“custom”替代用户要求沿用。替换后的文字必须给用户实际看过；不能只记录旧模板已确认。
+
+### 字体槽与策略
+
+模板和内置 CSS 通常按约定名字引用：
+
+- `illus1.ttf`：简介、制作信息、目录、正文等通用页面字体。
+- `illus2.ttf`、`illus3.ttf`…：额外字体槽，具体用途由用户决定。
+- `title1.ttf`、`title2.ttf`…：副封面展示字体；同一字可分成不同形态。报告识别到的第三种及更多字体用 `title3.ttf`… 槽位，build 对用户提供而模板未覆盖的槽位自动加 `@font-face`/类。必须仍按实际需要设计展示效果，不能自称自动还原每个字形。
+
+字体由用户提供到 `fonts_dir`，不要在技能目录或网上找字体自动补。默认**完整原样嵌入**所有提供的字体，不删字形、不自动 subset。仅当用户明确要求通过 `--subset-fonts` 构建时才子集化，依赖 `fontTools`；原字体不改，缺字/无分配字符/子集化失败会拒绝，向用户报告具体槽位和原错误，不要改正文、换字或瞒着改用完整字体。检查模板报告、构建警告和样式实际效果；缺字体不是“已经完美”。
+
+模板确认后记录：
+
+```powershell
+python scripts/epub_restyle.py template-font .\work\book\plan.json --value "<用户明确的策略>" --user-said "<原话>"
+```
+
+`value` 自由文本应写清决定，例如采用用户提供的哪些槽位或不沿用某字体，不要泛泛写“没问题”。
+
+### 模板 CSS 冲突与新增规则
+
+`use-template` 已复制基础样式和模板有提供的 extra。只有模板确实同时有这两部分时才必须运行 `template-css`，用户事先看到差异并按以下字段选择：
+
+```powershell
+python scripts/epub_restyle.py template-css .\work\book\plan.json --style keep --extra keep --user-said "<用户实际决定>"
+```
+
+- `--style keep` 保留模板基础；`drop` 或 `builtin` 改用内置基准。`--extra keep` 保留模板 `style-extra.css`；`drop` 不用。
+- `drop + keep` 不允许静默通过：须再问是“内置基准 + 模板 extra”还是两份模板 CSS 都不用；没有用户决定，build 拒绝。
+- 正常保留的基准是唯一基础，不把内置 `assets/style.css` 再叠到模板上；模板多份 CSS 按源顺序合并，一般后写者生效。只有明确选了内置时才用兜底。最后追加本次 `extra_css`。
+- 新增字体类/局部规则在成品集中为 `style-extra.css`，基础 `style.css` 顶部用 `@import url("style-extra.css");` 引入（需 import 时位于普通规则前）。合并真正重复的规则可跳过，不重复贴一大份模板。
+- 可选附加资源如 `item.png` 的保留与用途由 `extra_images` 确认；模板未实际引用到的装饰不能光看 CSS 猜测就带入。
+
+## 页面类型与 class
+
+生成的样页以 `wrap_xhtml` 同副 XHTML 1.1 骨架输出；副封面是完整页面文件。构建后 XHTML 标签间只留一个空行，CSS 紧凑。所有页面输出需 XML 合法；`&` 与全角 `＆` 在 XHTML、OPF、NCX 内容中统一序列化为 `&amp;`，不双重转义既有实体。
+
+| 页 | 渲染方式 |
+| --- | --- |
+| 封面 | 模板封面容器与图，常见 `div.cover.illus` / `img.coverborder`；源图格式保持真实。 |
+| 彩插/章前隔页 | 独立图片页，常见 `div.illus.duokan-image-single`；一页一图，图按计划与源书的真实顺序。 |
+| 制作信息 | 取源页真实段落/链接，模板的 `illus1`/`center`/`message` 等 class。横线分隔、阅读/法务提示、可点击链接可分别用已有 class；不改字段文字，不编造内容。只有标题占位时问用户，不能直接拿书名上线。 |
+| 简介 | 标题 `h4.illus1` + 源简介分段为普通 `<p>`。不要自行模型概括正文当简介。 |
+| 文字目录 | 保留模板目录的标签/class/内层结构，重写新书标签与 `href`；机械清洁只处理可见空白与全角字母数字。无模板时可用 `div.bold.illus1`、`p.contents > b` 写 `Contents`、`p.mulu > a.no-d` 等内置类。 |
+| 正文 | `p.pius1` 仅用于章节小标题；`p.biaoti1`/`p.biaoti2` 仅用于全书确认的隔断符；普通段落 `<p>`；插图按源位置成块；已有脚注才渲染脚注。 |
+| 后记/特典 | `h4.illus1` 为小标题，正文/插图/已有脚注同规则；不要和正文章节混放。 |
+
+### 标题与隔断符
+
+- 源书标题块生成 `p.pius1`，去首尾空白（含全角空格）。`p.biaoti2` 不是内嵌小标题。标题上下如果有 `<p><br /></p>` 空行块，最终只清 `p.pius1` 和 Postscript/Ebook 标题 `h4` 紧邻的；不要在这些标题前多补。
+- 源书原有的装饰性整行符号可作为隔断符候选：保持符号内容，不按空格/标点自行“整理”。用户对全书选一个样式后，由对应 class 渲染，前后按模板保留空行关系。不知道它是不是隔断符，展示原文问；没有候选就不加。
+- 小标题缺失时问是否用目录标题生成；正文若已有同文字段只改成唯一 `p.pius1`，不能插入第二份。普通段落剩连续全角空格需问；不要拿它偷偷改标题。
+
+### 正文插图、已有脚注
+
+内嵌图片按源顺序成为模板图片块（常见 `div.illus.duokan-image-single` + `img`），在所属正文中保留上下文，不从源文件底部全局排序猜归属。图片上方紧邻的空行段要清除；下方空行参考模板/源文安排，章节末尾不无端添空。独立彩页、隔页不参与正文图片上方清理。
+
+源书已有脚注可按成品模板转换结构（build 渲染已有注，不靠去改原句）：
+
+```xml
+<p>正文句子<a class="duokan-footnote" epub:type="noteref" href="#note1" id="note_ref1"><sup><img alt="note" class="footnote" src="../Images/note.png"/></sup></a>。</p>
+
+<aside epub:type="footnote" id="note1"><a href="#note_ref1"></a><ol class="duokan-footnote-content" style="list-style:none"><li class="duokan-footnote-item" id="note1" value="1">源书原有的注释文字</li></ol></aside>
+```
+
+- 引用编号可递增，`id` 唯一；同一注多处引用时 `id` 不能重复，回链指向第一次引用。aside 的定义 id 对应 ref 的 href。注文原样保留，不翻译/补写/改写编号含义。
+- 源书没有脚注时不因模板有样式而添加；源有孤立或损坏注时报告具体位置问用户。模板 icon `assets/Images/note.png` 每本固定原样进成品，即使不使用 ref。
+
+### 内置 CSS 的可用类
+
+先把模板 CSS 当事实来源；没模板、或经确认使用内置 `assets/style.css` 时可从中选类。不要用未打包的背景图片类导致断链。常见：
+
+- 对齐/通用：`.illus1`、`.center`、`.right`、`.left`、`.bold`、`.stress`、`.no-d`、`.em04`…`.em30`（字号）、`.fr`/`.fl`（浮动）、`.vt`/`.vb`/`.vm`（垂直对齐）、`.lh`/`.lh1`/`.lh2`（行高）、`.rotate1`/`.rotate2`。
+- 字体：`.tilh`；`.title1`…映射 `title1.ttf`…；`.illus1`…映射 `illus1.ttf`…；样式无对应字体定义时 build 会尝试为提供的槽位加字体类，但仍需字体真存在。不要凭空造一个名字让全部字变默认。
+- 配色：`.tco0` 黑、`.tco1` 黄、`.tco2` 粉、`.tco3` 青、`.tco4` 黄+浅光、`.tco5` 白+青影、`.tco6` 白+黑影。具体色值以当前 CSS 为准。
+- 装饰：`.box1` 黑圆白字、`.box2` 白底黑框、`.box3` 大黑圆、`.box4` 白底黑框圆。若背景图未打包（例如原模板本来没带），不用这些会缺资源的类。
+
+副封面可以先从简：页面保留正确 CSS 链接（`../Styles/style.css`），用已有 class 排书名/作者/卷号，把新规则如 `.title-page { margin-top: 18%; }` 等写独立 `extra_css`。基础骨架见 `templates/pages/tmp-title.xhtml`。不要为了漂亮改源书文字、擅自把旧卷作者/插画师留在新卷上，或引入缺失的背景图片。
+
+## 书稿转换边界速查
+
+- 允许的机械清理：标题首尾空白；普通正文/后记段首最多去 2 个全角空格，段尾全角空格全清；全角数字/拉丁字母→ASCII；已确认的符号规则；无 class 的纯排版 span 去壳；标题旁空行清理；正文内图上方空行清理；XML 转义规范化。清理对象与边界按正文/后记、简介、目录区分，不把源码样式表的类名照搬成新 CSS。
+- 不自动做：按肉眼改句子或标点风格、改变大小写/加新上标、翻译、插新注释、删除带 class 的 span、重命名正文字词、修改原文图片内容、按日文原档对照重写样式。可以指出源文有疑似排版问题，但改动需展示并经用户确认。
+- 图片只为正确显示而编号，不“优化”成另一个格式；用户原字体默认原样；模板原生 CSS 保真优先于个人偏好。没有用户确认时宁可停下，也别构造一个表面能跑但不属于用户要求的成品。
