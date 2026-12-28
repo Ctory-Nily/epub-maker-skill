@@ -6,9 +6,9 @@ from pathlib import Path
 
 # A script directory is on sys.path when its wrapper is executed.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from epubmaker import common, source, render, fonts, confirm, japanese, inspect, build, verify, cleanup, cli
+from epubmaker import common, source, render, fonts, confirm, inspect, build, verify, cleanup, cli
 
-_MODULES = (common, source, render, fonts, confirm, japanese, inspect, build, verify, cleanup, cli,)
+_MODULES = (common, source, render, fonts, confirm, inspect, build, verify, cleanup, cli,)
 
 # Compatibility façade: existing imports (template_clone, tests, clients)
 # and the original direct entry points continue to expose every old name.
