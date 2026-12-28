@@ -335,7 +335,7 @@ def test_epub_mode():
     assert plan["naming"]["title"] == "测试之书" and plan["naming"]["edition"] == ""
     assert plan["metadata"]["title"] == "测试之书"
     assert plan["metadata"]["source"] == "测试来源社"
-    assert plan["confirmations"] == {**{topic: None for topic in CONFIRM_TOPICS}, "japanese": None}
+    assert plan["confirmations"] == {**{topic: None for topic in CONFIRM_TOPICS}}
 
     # 确认门槛：检查完成不等于用户确认。还没收到用户回复时，不能靠自设路径/确认构建。
     r = run("build", out / "plan.json")
@@ -383,20 +383,10 @@ def test_epub_mode():
     assert r.returncode == 0, r.stderr
     plan = json.loads((out / "plan.json").read_text(encoding="utf-8"))
     assert all(plan["confirmations"][topic]["user_said"] == USER_REPLY for topic in CONFIRM_TOPICS)
-    assert plan["confirmations"]["japanese"] is None
-    # 页面/图片/特典/命名已确认，但还没回答“有没有日文原档”，build 必须继续拒绝。
     r = run("build", out / "plan.json")
-    assert r.returncode != 0 and "japanese" in (r.stderr + r.stdout).lower(), r.stderr
-    assert not (out / "restyled.epub").exists()
-    # 泛用 confirm 不能冒充 japanese 专用记录。
-    r = run("confirm", out / "plan.json", "japanese", "--user-said", USER_REPLY)
-    assert r.returncode != 0
+    assert r.returncode != 0 and not (out / "restyled.epub").exists()
     r = run("confirm", out / "plan.json", "pages", "--user-said", "   ")
     assert r.returncode != 0 and "user's actual reply" in r.stderr.lower()
-    r = run("japanese", out / "plan.json", "--user-said", "没有日文原版，不用对照。")
-    assert r.returncode == 0, r.stderr
-    plan = json.loads((out / "plan.json").read_text(encoding="utf-8"))
-    assert plan["japanese"]["decision"] == "none" and plan["japanese"]["edits"] == []
     # 任何副封面的制作方式（含是否沿用模板）都必须先由用户确认。
     r = run("template-title", out / "plan.json", "--value", "custom",
             "--user-said", "副封面采用模板样式，只替换成这本书的文字。")
@@ -662,7 +652,7 @@ def test_loose_mode():
     assert first[2]["text"] == "这是第二段，含有 A & B 和 <尖括号>。"
     assert first[2]["html"] == "这是第二段，含有 A &amp; B 和 &lt;尖括号&gt;。"
     assert plan["output"] is None and plan["output_dir"] is None and not plan["output_confirmed"]
-    assert plan["confirmations"] == {**{topic: None for topic in CONFIRM_TOPICS}, "japanese": None}
+    assert plan["confirmations"] == {**{topic: None for topic in CONFIRM_TOPICS}}
 
     # 用户已把正文图 001.jpg 放好并指定位置；agent 只插入图片块
     first.insert(3, {"kind": "image", "src": "001.jpg"})
@@ -673,7 +663,6 @@ def test_loose_mode():
     (out / "plan.json").write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
     r = run("confirm", out / "plan.json", *CONFIRM_TOPICS, "--user-said", USER_REPLY)
     assert r.returncode == 0, r.stderr
-    r = run("japanese", out / "plan.json", "--user-said", "没有日文原版。")
     assert r.returncode == 0, r.stderr
     r = run("template-title", out / "plan.json", "--value", "custom",
             "--user-said", "副封面采用模板样式，只替换成这本书的文字。")
@@ -736,233 +725,6 @@ def test_loose_mode():
     r = run("verify", p2)
     assert r.returncode == 0 and "VERIFY: PASS" in r.stdout
     print("LOOSE MODE TEST: PASS")
-
-
-def test_japanese_style_mode():
-    print("\n=== Japanese comparison, confirmed style edits, extra font slots ===")
-    jp = RUN / "synthetic-japanese.epub"
-    make_source_epub(jp)
-    with zipfile.ZipFile(jp) as z:
-        ncx = z.read("OEBPS/toc.ncx").decode("utf-8")
-    for old, new in (("第一章 开始", "第一章 始まり"), ("第二章 继续", "第二章 続き"), ("后记", "あとがき")):
-        ncx = ncx.replace(old, new)
-    rewrite_zip_members(jp, {
-        "OEBPS/toc.ncx": ncx.encode("utf-8"),
-        "OEBPS/Text/zwji.xhtml": doc(
-            '<div><h1>内容紹介</h1><p><b>前付の太字</b><br/>前付<br/>'
-            '<sup>注</sup><span class="upper">NO</span></p></div>').encode("utf-8"),
-        "OEBPS/Text/ch1.xhtml": doc(
-            '<div><h1>第一章 始まり</h1>'
-            '<p>一行目<br/>二行目<br/><b>強調</b>と<sup>上付</sup>と'
-             '<span class="upper">abc</span>。</p>'
-             '<p>普通の文。</p>'
-             '<p><br /></p>'
-             '<p><img src="../Images/inline2.jpg" alt=""/></p>'
-             '<p><span class="tcy">縦中横</span>。</p></div>').encode("utf-8"),
-        "OEBPS/Text/ch2.xhtml": doc(
-            '<div><h1>第二章 続き</h1><p>本文<strong>太字</strong>です。</p>'
-            '<p><ruby>漢字<rt>かんじ</rt></ruby>と'
-            '<span style="text-transform: uppercase">xyz</span>。</p></div>').encode("utf-8"),
-        "OEBPS/Text/ch3.xhtml": doc(
-            '<div><h1>あとがき</h1><p><b>後記の太字</b><br/>後書きや<br/>'
-            '<sup>注</sup><span class="upper">NO</span></p></div>').encode("utf-8"),
-    })
-
-    out = RUN / "japanese-style"
-    src = RUN / "synthetic-style-source.epub"
-    make_source_epub(src)
-    rewrite_zip_members(src, {
-        "OEBPS/Text/ch1.xhtml": doc(
-            '<div><h1>第一章 开始</h1>'
-            '<p>甲乙丙丁戊己庚辛。</p>'
-            '<p>Abc def GHI。</p>'
-            '<p>带注的段落<a epub:type="noteref" href="#fn1">[1]</a>保留原注。</p>'
-            '<aside epub:type="footnote" id="fn1"><p>原注。</p></aside>'
-            '</div>').encode("utf-8"),
-    })
-    r = run("inspect-epub", src, "--out", out)
-    assert r.returncode == 0
-    plan_path = out / "plan.json"
-    plan = json.loads(plan_path.read_text(encoding="utf-8"))
-    assert plan["confirmations"]["japanese"] is None
-
-    # 没回答“有没有日文原档”时既不能检查也不能记录样式。
-    r = run("inspect-japanese", plan_path)
-    assert r.returncode != 0 and "japanese" in r.stderr.lower()
-    r = run("japanese", plan_path, "--path", str(RUN / "not-there.epub"),
-            "--user-said", "有日文原档，路径是这一册。")
-    assert r.returncode != 0 and not (out / "japanese-signals.json").exists()
-    assert json.loads(plan_path.read_text(encoding="utf-8")).get("japanese") is None
-
-    # 用户确实给了另一份日文原档：只扫描正文，前后附属内容里的样式不算。
-    r = run("japanese", plan_path, "--path", jp, "--user-said", "有日文原档，就是这份。")
-    assert r.returncode == 0, r.stderr
-    plan = json.loads(plan_path.read_text(encoding="utf-8"))
-    assert plan["japanese"]["decision"] == "yes"
-    assert plan["japanese"]["source"] == str(jp.resolve())
-    r = run("inspect-japanese", plan_path)
-    assert r.returncode == 0 and "JAPANESE INSPECT OK" in r.stdout, r.stderr
-    assert "linebreak=2, bold=2, superscript=1, uppercase=2" in r.stdout
-    assert "body groups: 2; body pages: 3" in r.stdout
-    signals = json.loads((out / "japanese-signals.json").read_text(encoding="utf-8"))
-    counts = {}
-    for s in signals["signals"]:
-        counts[s["type"]] = counts.get(s["type"], 0) + 1
-    assert counts == {"linebreak": 2, "bold": 2, "superscript": 1, "uppercase": 2}, counts
-    assert [s["label"] for s in signals["body_sections"]] == ["第一章 始まり", "第二章 続き"]
-    assert {s["page"] for s in signals["signals"]} == {"OEBPS/Text/ch1.xhtml", "OEBPS/Text/ch2.xhtml"}
-    assert all("後記の太字" not in s.get("context", "") for s in signals["signals"])
-    assert all("前付の太字" not in s.get("context", "") for s in signals["signals"])
-    br = [s for s in signals["signals"] if s["type"] == "linebreak"][0]
-    assert br["before"] == "一行目" and br["after"].startswith("二行目強調") and br["block"] == 1, br
-    assert signals["unsupported_counts"]["tcy"] == 1 and signals["unsupported_counts"]["ruby"] == 1
-    assert signals["unsupported_counts"]["blank_paragraphs"] == 1
-    report = (out / "japanese-report.md").read_text(encoding="utf-8")
-    assert "仅作对照参考" in report and "一行目" in report and "太字" in report
-    assert "独立空段落 1 个" in report
-    assert "後記の太字" not in report and "前付の太字" not in report
-
-    # 准备其他确认项（夹具）；真正的改动只能从已有正文段落里逐项提议。
-    r = run("confirm", plan_path, *CONFIRM_TOPICS, "--user-said", USER_REPLY)
-    assert r.returncode == 0, r.stderr
-    plan = json.loads(plan_path.read_text(encoding="utf-8"))
-    plan["illustrations"] = []
-    plan["dividers"] = []
-    plan["items"] = []
-    plan["extra_images"] = [{"source": x["source"], "keep": False}
-                            for x in (plan.get("extra_images") or [])]
-    plan["naming"].update({"author": "作者甲", "title": "版式试验", "volume": "03",
-                           "edition": "日翻", "script": "简", "self_made": False,
-                           "label": "", "bonus": False})
-    fonts = out / "fonts"
-    fonts.mkdir(exist_ok=True)
-    plan["fonts_dir"] = str(fonts)
-    make_tiny_ttf(fonts / "title1.ttf", "版式试验")
-    make_tiny_ttf(fonts / "title2.ttf", "跋")
-    make_tiny_ttf(fonts / "title3.ttf", "作者甲")
-    make_tiny_ttf(fonts / "illus1.ttf", fixture_font_chars(jp))
-    make_tiny_ttf(fonts / "illus2.ttf", "题记")
-    (out / "title.xhtml").write_text(
-        doc('<div class="center illus1"><p class="tilh em26 title1">版式试验</p>'
-            '<p class="em16 title3">作者甲</p><p class="em16 title2">跋</p>'
-            '<p class="em16 illus2">题记</p></div>'),
-        encoding="utf-8")
-    plan["title_xhtml"] = "title.xhtml"
-    plan_path.write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
-    mod = load_restyle_module()
-    blocks = mod._style_target_blocks(plan, out, 0)
-    assert blocks[1]["text"] == "甲乙丙丁戊己庚辛。" and blocks[2]["text"] == "Abc def GHI。"
-    assert blocks[1]["html"] == "甲乙丙丁戊己庚辛。" and blocks[2]["html"] == "Abc def GHI。"
-
-    deliver_dir = RUN / "delivered-style"
-    r = run("name", plan_path, "--dir", deliver_dir)
-    assert r.returncode == 0, r.stderr
-    r = run("name", plan_path, "--user-said", "文件名和输出位置确认。")
-    assert r.returncode == 0, r.stderr
-    plan = json.loads(plan_path.read_text(encoding="utf-8"))
-    final_epub = Path(plan["output"])
-
-    edits = [
-        {"section": 0, "block": 1, "type": "linebreak", "offset": 4,
-         "reason": "日文这一句在对应位置换行", "ja_ref": "J0001 linebreak"},
-        {"section": 0, "block": 1, "type": "bold", "start": 0, "end": 2,
-         "reason": "对应日文加粗词", "ja_ref": "J0003 bold：強調"},
-        {"section": 0, "block": 1, "type": "superscript", "start": 5, "end": 7,
-         "reason": "对应日文上标片段", "ja_ref": "J0004 superscript：上付"},
-        {"section": 0, "block": 2, "type": "uppercase", "start": 0, "end": 3,
-         "reason": "对应日文大写样式，不改原文大小写", "ja_ref": "J0006 uppercase：xyz"},
-    ]
-    edits_path = out / "style-edits.json"
-    edits_path.write_text(json.dumps(edits, ensure_ascii=False, indent=2), encoding="utf-8")
-    r = run("style-edits", plan_path, edits_path)
-    assert r.returncode == 0 and "4 pending; none applied yet" in r.stdout, r.stderr
-    assert "STOP: show every proposed" in r.stdout
-    plan = json.loads(plan_path.read_text(encoding="utf-8"))
-    edits = plan["japanese"]["edits"]
-    assert [e["id"] for e in edits] == ["E001", "E002", "E003", "E004"]
-    assert all(e["status"] == "pending" for e in edits)
-    assert edits[0]["before"] == "甲乙丙丁" and edits[0]["after"] == "戊己庚辛。"
-    assert edits[1]["original"] == "甲乙" and edits[2]["original"] == "己庚"
-    assert edits[3]["original"] == "Abc"
-    r = run("template-title", plan_path, "--value", "custom",
-            "--user-said", "副封面采用模板样式，只替换成这本书的文字。")
-    assert r.returncode == 0, r.stderr
-
-    # 只提议还算不上用户同意；build 不得动笔。
-    r = run("build", plan_path)
-    assert r.returncode != 0 and "style edits not confirmed by the user" in r.stderr.lower(), r.stderr
-    assert "E001, E002, E003, E004" in r.stderr and not final_epub.exists()
-    # 重叠的提议被拒绝，且不覆盖已经展示给用户的原提议。
-    bad_edits = [{"section": 0, "block": 1, "type": "bold", "start": 1, "end": 4,
-                  "reason": "重叠测试", "ja_ref": "fixture"}]
-    bad_path = out / "style-edits-overlap.json"
-    bad_path.write_text(json.dumps(bad_edits, ensure_ascii=False), encoding="utf-8")
-    r = run("style-edits", plan_path, bad_path)
-    assert r.returncode != 0 and "overlap" in r.stderr.lower()
-    assert len(json.loads(plan_path.read_text(encoding="utf-8"))["japanese"]["edits"]) == 4
-
-    r = run("confirm-style", plan_path, "E001", "E002", "--decision", "approve",
-            "--user-said", "同意 E001 的换行和 E002 的加粗。")
-    assert r.returncode == 0 and "E001=approved, E002=approved" in r.stdout, r.stderr
-    r = run("build", plan_path)
-    assert r.returncode != 0 and "E003, E004" in r.stderr, r.stderr
-    assert not final_epub.exists()
-    # 伪造状态没有真实回复和指纹记录，也不能被当成用户同意。
-    forged = json.loads(plan_path.read_text(encoding="utf-8"))
-    forged["japanese"]["edits"][2]["status"] = "approved"
-    forged_path = out / "plan-forged-style.json"
-    forged_path.write_text(json.dumps(forged, ensure_ascii=False, indent=2), encoding="utf-8")
-    r = run("build", forged_path)
-    assert r.returncode != 0 and "stale or malformed" in r.stderr.lower(), r.stderr
-    assert not final_epub.exists()
-
-    r = run("confirm-style", plan_path, "E003", "--decision", "reject",
-            "--user-said", "E003 的上标不同意。")
-    assert r.returncode == 0 and "E003=rejected" in r.stdout, r.stderr
-    r = run("confirm-style", plan_path, "E004", "--decision", "approve",
-            "--user-said", "E004 的样式同意。")
-    assert r.returncode == 0 and "E004=approved" in r.stdout, r.stderr
-    plan = json.loads(plan_path.read_text(encoding="utf-8"))
-    assert [e["status"] for e in plan["japanese"]["edits"]] == ["approved", "approved", "rejected", "approved"]
-    assert plan["japanese"]["edits"][2]["confirmation"]["decision"] == "reject"
-
-    r = run("build", plan_path, "--subset-fonts")
-    assert r.returncode == 0 and "BUILD OK" in r.stdout, r.stderr
-    report = json.loads((out / "build-report.json").read_text(encoding="utf-8"))
-    assert report["style_edits_applied"] == ["E001", "E002", "E004"], report
-    assert report["style_edits_rejected"] == ["E003"]
-    assert report["font_classes_added"] == [{"file": "illus2.ttf", "class": "illus2"},
-                                            {"file": "title3.ttf", "class": "title3"}], report
-    assert report["fonts"] == ["illus1.ttf", "illus2.ttf", "title1.ttf", "title2.ttf", "title3.ttf"]
-    assert report["fonts_missing"] == []
-    assert {x["file"] for x in report["font_subsetting"]["subsetted"]} == {
-        "illus1.ttf", "illus2.ttf", "title1.ttf", "title2.ttf", "title3.ttf"}, report["font_subsetting"]
-    assert report["font_subsetting"]["errors"] == [], report["font_subsetting"]
-    by_font = report["font_subsetting"]["characters_by_font"]
-    assert by_font["title1.ttf"] == len("版式试验"), by_font
-    assert by_font["title2.ttf"] == len("跋") and by_font["title3.ttf"] == len("作者甲"), by_font
-    assert by_font["illus2.ttf"] == len("题记") and by_font["illus1.ttf"] > 0, by_font
-    r = run("verify", plan_path)
-    assert r.returncode == 0 and "VERIFY: PASS" in r.stdout, r.stderr
-
-    with zipfile.ZipFile(final_epub) as z:
-        sec = z.read("OEBPS/Text/Section000.xhtml").decode("utf-8")
-        assert '<p><span class="bold">甲乙</span>丙丁<br/>戊己庚辛。</p>' in sec
-        assert '<p><span class="upper">Abc</span> def GHI。</p>' in sec
-        assert "己庚" in sec and "<sup>己庚</sup>" not in sec
-        root = ET.fromstring(sec.encode("utf-8"))
-        visible = "".join(root.itertext())
-        assert visible.count("甲乙丙丁戊己庚辛。") == 1, visible
-        assert visible.count("Abc def GHI。") == 1, visible
-        assert "带注的段落保留原注。" in visible, visible
-        css = z.read("OEBPS/Styles/style.css").decode("utf-8") + "\n" + z.read("OEBPS/Styles/style-extra.css").decode("utf-8")
-        assert '@font-face{\n    font-family: "title3";\n    src: url(../Fonts/title3.ttf);\n}' in css
-        assert '.title3{\n    font-family: title3;\n}' in css
-        assert '@font-face{\n    font-family: "illus2";\n    src: url(../Fonts/illus2.ttf);\n}' in css
-        assert '.illus2{\n    font-family: illus2;\n}' in css
-        assert z.read("OEBPS/Fonts/title3.ttf") != (fonts / "title3.ttf").read_bytes()
-        assert '<p class="em16 title3">作者甲</p>' in z.read("OEBPS/Text/title.xhtml").decode("utf-8")
-    print("JAPANESE/STYLE MODE TEST: PASS")
 
 
 def make_template_clone_epub(path):
@@ -1126,7 +888,6 @@ def test_illustrated_contents_lead():
     plan_path.write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
     r = run("confirm", plan_path, *CONFIRM_TOPICS, "--user-said", USER_REPLY)
     assert r.returncode == 0, r.stderr
-    r = run("japanese", plan_path, "--user-said", "没有日文原档。")
     assert r.returncode == 0, r.stderr
     r = run("template-title", plan_path, "--value", "custom",
             "--user-said", "副封面采用模板样式，只替换成这本书的文字。")
@@ -1268,6 +1029,5 @@ if __name__ == "__main__":
     test_epub_mode()
     test_illustrated_contents_lead()
     test_loose_mode()
-    test_japanese_style_mode()
     test_template_clone_mode()
     print("\nALL SMOKE TESTS PASSED (artifacts in %s)" % RUN)

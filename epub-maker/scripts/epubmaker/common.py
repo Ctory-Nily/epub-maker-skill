@@ -7,9 +7,6 @@ Commands:
   name           preview the output path, then record the user's reply for it
   build          build the templated EPUB (only after all confirmations are recorded)
   verify         verify text identity, links and package structure
-  japanese       record whether the user has a Japanese original; scan its body only
-  style-edits    propose text-only layout edits (line break / bold / superscript / uppercase)
-  confirm-style  record the user's confirmation for each proposed style edit
 
 Only the Python standard library is required.  The script never rewrites prose:
 it copies source text nodes, changes paragraph markup/classes and renames images.
@@ -461,14 +458,10 @@ def require_user_confirmations(plan):
     missing = missing_user_confirmations(plan)
     if missing:
         hint = ""
-        if "japanese" in missing:
-            hint += (" For japanese, ask whether the user has a Japanese original (and its path if yes), "
-                     "then run: japanese <plan> --user-said \"<the user's actual reply>\" "
-                     "(add --path <Japanese EPUB> only when the user gave one).")
         message = (
             "missing user confirmations: %s. Show report.md and the picture previews to the user, "
             "ask for their actual reply and end the turn. Only after they reply run: "
-            "confirm <plan> <topics> --user-said \"<the user's actual reply>\" for pages/images/extras/naming."
+            "confirm <plan> <topics> --user-said \"<the user's actual reply>\" for pages/images/extras/naming/publisher plus optional condition topics when applicable."
             % ", ".join(missing)
         )
         message += hint + " Never fill confirmations with your own question, a guess, or an invented quote."
@@ -518,7 +511,6 @@ USER_CONFIRMATION_TOPICS = {
     "images": "封面及每张图片的角色、顺序和未使用图",
     "extras": "后记/特典的内容、去留，以及是否追加特典",
     "naming": "作者、书名、卷号与命名选项（台版/日翻、简/繁、自制标签）",
-    "japanese": "是否有日文原档、原档路径，以及是否对照正文样式（没有则明确回答没有）",
     "publisher": "content.opf 的 dc:publisher 应填写的内容；有模板时先问是否沿用模板的出版社",
 }
 
@@ -602,7 +594,6 @@ MESSAGE_TITLES = {
     "制作成员", "製作成員", "credits",
 }
 
-STYLE_EDIT_TYPES = ("linebreak", "bold", "superscript", "uppercase")
 
 STYLE_TAG_OPEN = {
     "bold": '<span class="bold">',

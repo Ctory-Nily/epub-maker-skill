@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from .common import OPTIONAL_CONFIRMATION_TOPICS, Path, PlanError, USER_CONFIRMATION_TOPICS, argparse, default_workdir, sys
 from .confirm import record_divider_naming, record_user_confirmations, set_output_name
-from .japanese import configure_japanese, confirm_style_edits, inspect_japanese, propose_style_edits
 from .inspect import inspect_epub, inspect_loose
 from .build import build_from_plan
 from .verify import verify_from_plan
@@ -71,40 +70,19 @@ def main(argv=None):
     p.add_argument("--user-said", default=None, metavar="REPLY",
                    help="the user's actual reply agreeing to delete this specific work directory")
 
-    p = sub.add_parser("japanese", help="record whether the user has a Japanese original and its path, if given")
-    p.add_argument("plan")
-    p.add_argument("--path", default=None, help="Japanese original EPUB path given by the user; omit if none")
-    p.add_argument("--user-said", required=True, metavar="REPLY",
-                   help="the user's actual answer about having a Japanese original")
-
-    p = sub.add_parser("inspect-japanese", help="scan only the Japanese body and report linebreak/bold/sup/uppercase evidence")
-    p.add_argument("plan")
-
-    p = sub.add_parser("style-edits", help="propose pending style-only edits to Chinese paragraphs")
-    p.add_argument("plan")
-    p.add_argument("edits_file")
-
-    p = sub.add_parser("confirm-style", help="record the user's actual reply for proposed style edits")
-    p.add_argument("plan")
-    p.add_argument("edit_ids", nargs="+", metavar="EDIT_ID", help="E001 E002 ... or all pending edits")
-    p.add_argument("--decision", choices=("approve", "reject"), required=True)
-    p.add_argument("--user-said", required=True, metavar="REPLY")
-
     args = ap.parse_args(argv)
     if args.cmd == "inspect-epub":
         args.out = args.out or str(default_workdir("epub", Path(args.source).stem))
         inspect_epub(args.source, args.out)
         print("INSPECT OK. STOP BEFORE EDITING: read %s and open the picture previews, then ask the user "
-              "to confirm pages/images/extras/naming, and ask whether the user has a Japanese original "
-              "(record the actual reply with the japanese command; --path only if they give one). "
+              "to confirm pages/images/extras/naming/publisher and any applicable optional topics. "
               "Do NOT edit plan.json, run name --user-said, or build "
               "until the user replies." % (Path(args.out) / "report.md"))
     elif args.cmd == "inspect-loose":
         args.out = args.out or str(default_workdir("epub", args.title))
         inspect_loose(args.title, args.author, args.text, args.images, args.fonts, args.out, summary=args.summary)
         print("INSPECT OK. STOP BEFORE EDITING: read %s and inspect the candidates, then ask the user "
-              "to confirm pages/images/extras/naming, and ask whether the user has a Japanese original "
-              "(record the actual reply with the japanese command; --path only if they give one). "
+              "to confirm pages/images/extras/naming/publisher and any applicable optional topics. "
               "Do NOT edit plan.json, run name --user-said, or build "
               "until the user replies." % (Path(args.out) / "report.md"))
     elif args.cmd == "confirm":
@@ -139,29 +117,5 @@ def main(argv=None):
             cleanup_workdir(args.plan, user_said=args.user_said, dry_run=args.dry_run)
         except PlanError as e:
             print("CLEANUP REFUSED: " + str(e), file=sys.stderr)
-            return 2
-    elif args.cmd == "japanese":
-        try:
-            configure_japanese(args.plan, source=args.path, user_said=args.user_said)
-        except PlanError as e:
-            print("JAPANESE ERROR: " + str(e), file=sys.stderr)
-            return 2
-    elif args.cmd == "inspect-japanese":
-        try:
-            inspect_japanese(args.plan)
-        except PlanError as e:
-            print("JAPANESE INSPECT ERROR: " + str(e), file=sys.stderr)
-            return 2
-    elif args.cmd == "style-edits":
-        try:
-            propose_style_edits(args.plan, args.edits_file)
-        except (PlanError, FileNotFoundError, ValueError) as e:
-            print("STYLE EDITS ERROR: " + str(e), file=sys.stderr)
-            return 2
-    elif args.cmd == "confirm-style":
-        try:
-            confirm_style_edits(args.plan, args.edit_ids, args.decision, args.user_said)
-        except PlanError as e:
-            print("CONFIRM STYLE ERROR: " + str(e), file=sys.stderr)
             return 2
     return 0

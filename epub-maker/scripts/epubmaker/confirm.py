@@ -79,11 +79,6 @@ def record_user_confirmations(plan_path, topics, user_said):
     if unknown or not topics:
         raise PlanError("confirmation topics must be one or more of: "
                         + ", ".join(allowed_topics))
-    if "japanese" in topics:
-        raise PlanError("use the dedicated japanese command to record the answer and any source path: "
-                        "japanese <plan> --user-said \"<the user's actual reply>\" "
-                        "(add --path <Japanese EPUB> only if the user gave one); "
-                        "the generic confirm cannot record the Japanese-original decision")
     plan = json.loads(plan_path.read_text(encoding="utf-8"))
     records = plan.setdefault("confirmations", empty_confirmations())
     if not isinstance(records, dict):

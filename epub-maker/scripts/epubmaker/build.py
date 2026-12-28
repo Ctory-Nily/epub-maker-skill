@@ -7,7 +7,6 @@ from .source import Source, extract_blocks
 from .render import COVER_BLANK_BODY, EBOOK_BLANK_BODY, MESSAGE_BLANK_BODY, POSTSCRIPT_BLANK_BODY, SUMMARY_BLANK_BODY, TITLE_BLANK_BODY, load_blocks_for, referenced_image_names, wrap_xhtml
 from .fonts import relabel_anchor_preserving_markup, subset_title_fonts
 from .confirm import compose_epub_filename, sync_metadata_from_naming, validate_naming, validate_divider_naming, write_json
-from .japanese import apply_style_edits_to_blocks, approved_style_edits, require_japanese_decision
 from .common import normalize_xml_ampersands
 from .common import _BLANK_BR_LINE_RE
 
@@ -92,8 +91,6 @@ def _collect_new_css(blocks, existing_text):
 def confirmed_output_path(plan, plan_dir):
     """Return the confirmed output path; refuses to guess a filename or directory."""
     require_user_confirmations(plan)
-    require_japanese_decision(plan)
-    approved_style_edits(plan)
     state = plan.get("template_confirmations") or {}
     title_rec = state.get("title_mode")
     if plan.get("title_xhtml") != "omit" and (
@@ -140,10 +137,6 @@ def build_from_plan(plan_path, subset_fonts=False):
     sync_metadata_from_naming(plan)
     mode = plan.get("mode", "epub")
     out_path = confirmed_output_path(plan, plan_dir)
-    approved_style = approved_style_edits(plan)
-    style_by_section = {}
-    for e in approved_style:
-        style_by_section.setdefault(e["section"], []).append(e)
     src = None
     if mode == "epub":
         src = Source(resolve_against(plan["source"], plan_dir))
@@ -881,11 +874,9 @@ def build_from_plan(plan_path, subset_fonts=False):
                 blocks = s.get("blocks", [])
             if not blocks:
                 blocks = normalize_body_blocks(s.get("blocks", []))
-            blocks = apply_style_edits_to_blocks(blocks, style_by_section.get(idx, []), idx)
             rendered = render_blocks(blocks, "section", divider_sources)
         else:
             blocks = normalize_body_blocks(collect_epub_blocks(s.get("items", [])))
-            blocks = apply_style_edits_to_blocks(blocks, style_by_section.get(idx, []), idx)
             rendered = render_blocks(blocks, "section", divider_sources)
         # heading fallback: if no heading block was rendered, use the TOC/title label
         has_heading = any('class="pius1"' in x for x in rendered)
@@ -1341,9 +1332,6 @@ def build_from_plan(plan_path, subset_fonts=False):
         "style_extra": style_split_info,
         "extra_images": [{"source": r.get("source"), "keep": r.get("keep"), "name": r.get("name")}
                          for r in (plan.get("extra_images") or [])],
-        "style_edits_applied": [e["id"] for e in approved_style],
-        "style_edits_rejected": [e["id"] for e in ((plan.get("japanese") or {}).get("edits") or [])
-                                 if e.get("status") == "rejected"],
         "inline_images": inline_images,
         "illustrations": illus_names,
         "contents_illustration": contents_nav_file,
