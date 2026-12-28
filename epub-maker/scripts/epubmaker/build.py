@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from html import unescape as _html_unescape
-from .common import ASSETS, CONTAINER_XML, HEADING_FALLBACK_TOPIC, IMAGE_EXTS, Path, PlanError, XHTML_LANG, _BLANK_BR_HTML_RE, _NOTE_REF_RE, _dt, clean_ws, compact_css, compact_xhtml_markup, drop_blank_after_pius1, esc_attr, esc_text, esc_value, ext_of, heading_fallback_confirmed, image_ext, is_separator_block, json, linkify_html, media_type_for, message_is_disclaimer, message_is_red_notice, message_rule_text, normalize_body_blocks, normalize_body_text, normalize_contents_markup, normalize_summary_text, posixpath, re, require_user_confirmations, resolve_against, sys, uuid, zipfile
+from .common import ASSETS, CONTAINER_XML, HEADING_FALLBACK_TOPIC, IMAGE_EXTS, Path, PlanError, XHTML_LANG, _BLANK_BR_HTML_RE, _NOTE_REF_RE, _dt, clean_ws, compact_css, compact_xhtml_markup, drop_blank_after_pius1, drop_blank_around_headings, esc_attr, esc_text, esc_value, ext_of, heading_fallback_confirmed, image_ext, is_separator_block, json, linkify_html, media_type_for, message_is_disclaimer, message_is_red_notice, message_rule_text, normalize_body_blocks, normalize_body_text, normalize_contents_markup, normalize_summary_text, posixpath, re, require_user_confirmations, resolve_against, sys, uuid, zipfile
 from .source import Source, extract_blocks
 from .render import COVER_BLANK_BODY, EBOOK_BLANK_BODY, MESSAGE_BLANK_BODY, POSTSCRIPT_BLANK_BODY, SUMMARY_BLANK_BODY, TITLE_BLANK_BODY, load_blocks_for, referenced_image_names, wrap_xhtml
 from .fonts import relabel_anchor_preserving_markup, subset_title_fonts
@@ -464,10 +464,31 @@ def build_from_plan(plan_path, subset_fonts=False):
         return '    <div class="illus duokan-image-single"><img alt="%s" src="../Images/%s"/></div>' % (esc_attr(alt), esc_attr(name))
 
     def render_blocks(blocks, heading_style, skip_images=None):
-        """heading_style: 'section' (first heading pius1, later biaoti2) or 'back' (first heading h4.illus1)."""
+        """heading_style: 'section' (headings are pius1) or 'back' (first heading h4.illus1)."""
         out = []
         first_heading = [True]
         skip_images = skip_images or set()
+        # Headings are finalized before this stage. Only ordinary paragraphs
+        # (not pius1, subheads, or explicit separator paragraphs) are checked
+        # for runs of full-width spaces that remain after removing <=2 leading
+        # and all trailing U+3000. Such runs need a real user decision.
+        long_space = []
+        for b in blocks:
+            if b.get("kind") not in ("para", "footnote_def"):
+                continue
+            if b.get("kind") == "para" and is_separator_block(b):
+                continue
+            raw = b.get("text", "")
+            if "\u3000\u3000" in _html_unescape(re.sub(r"<[^>]+>", "", raw or b.get("html", ""))):
+                long_space.append(raw)
+        decision = (plan.get("confirmations") or {}).get("whitespace_layout")
+        if long_space and not (isinstance(decision, dict) and str(decision.get("user_said") or "").strip()):
+            raise PlanError(
+                "consecutive full-width spaces remain in ordinary paragraph(s): %r. "
+                "Show each original paragraph and the proposed layout to the user, wait for their reply, "
+                "then either edit the blocks as requested or, if they accept keeping the spacing, run "
+                "confirm <plan> whitespace_layout --user-said \"<their actual reply>\""
+                % (long_space[:2],))
         note_defs = {}
         for b in blocks:
             if b.get("kind") == "footnote_def":
@@ -539,12 +560,18 @@ def build_from_plan(plan_path, subset_fonts=False):
             return False
 
         def emit_heading(inner):
-            inner = render_inner(inner)
+            # Headings never carry paragraph indentation. Strip leading/trailing
+            # layout spaces before they become p.pius1 so a paragraph with
+            # many full-width leading spaces can become e.g.
+            # <p class="pius1">序章Ⅶ　大不自然的恩惠</p>.
+            inner = render_inner(inner).strip(" \u3000")
             if heading_style == "back":
                 cls = "illus1"
                 out.append('    <h4 class="%s">%s</h4>' % (cls, inner))
             else:
-                cls = "pius1" if first_heading[0] else "biaoti2"
+                # pius1 is the only subtitle/heading class. biaoti1/biaoti2
+                # are reserved for separators.
+                cls = "pius1"
                 out.append('    <p class="%s">%s</p>' % (cls, inner))
 
         for i, b in enumerate(blocks):
@@ -560,7 +587,7 @@ def build_from_plan(plan_path, subset_fonts=False):
                 emit_heading(b.get("html", esc_text(b.get("text", ""))))
                 first_heading[0] = False
             elif kind == "subhead":
-                out.append('    <p class="biaoti2">%s</p>' % render_inner(b.get("html", esc_text(b.get("text", "")))))
+                out.append('    <p>%s</p>' % render_inner(b.get("html", esc_text(b.get("text", "")))))
             elif kind == "para":
                 if is_separator_block(b):
                     out.append('    <p><br /></p>')
@@ -861,7 +888,7 @@ def build_from_plan(plan_path, subset_fonts=False):
             blocks = apply_style_edits_to_blocks(blocks, style_by_section.get(idx, []), idx)
             rendered = render_blocks(blocks, "section", divider_sources)
         # heading fallback: if no heading block was rendered, use the TOC/title label
-        has_heading = any(('class="pius1"' in x or 'class="biaoti2"' in x) for x in rendered)
+        has_heading = any('class="pius1"' in x for x in rendered)
         if not has_heading:
             if not heading_fallback_confirmed(plan):
                 raise PlanError(
@@ -890,7 +917,7 @@ def build_from_plan(plan_path, subset_fonts=False):
                             break
                 if not replaced:
                     rendered.insert(0, heading_html)
-        rendered = drop_blank_after_pius1(rendered)
+        rendered = drop_blank_around_headings(rendered)
         fname = "Section%03d.xhtml" % idx
         body = "  <div>\n" + "\n\n".join(rendered) + "\n  </div>"
         pages[fname] = wrap_xhtml(body)
@@ -914,6 +941,7 @@ def build_from_plan(plan_path, subset_fonts=False):
             has_heading = any("<h4 " in x for x in rendered)
             if not has_heading and title:
                 rendered.insert(0, '    <h4 class="illus1">%s</h4>' % esc_text(title))
+            rendered = drop_blank_around_headings(rendered)
             pages[fname] = wrap_xhtml("  <div>\n" + "\n\n".join(rendered) + "\n  </div>")
         else:
             pages[fname] = wrap_xhtml(POSTSCRIPT_BLANK_BODY)
@@ -938,6 +966,7 @@ def build_from_plan(plan_path, subset_fonts=False):
             has_heading = any("<h4 " in x for x in rendered)
             if not has_heading and title:
                 rendered.insert(0, '    <h4 class="illus1">%s</h4>' % esc_text(title))
+            rendered = drop_blank_around_headings(rendered)
             pages[fname] = wrap_xhtml("  <div>\n" + "\n\n".join(rendered) + "\n  </div>")
         else:
             pages[fname] = wrap_xhtml(EBOOK_BLANK_BODY)

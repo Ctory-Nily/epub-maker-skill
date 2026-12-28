@@ -529,11 +529,11 @@ def test_epub_mode():
         assert '<li class="duokan-footnote-item" id="note2" value="2">第二条注释。</li>' in sec
         assert '第二段，保留标点“？”。<a class="duokan-footnote" epub:type="noteref" href="#note1"' in sec
         assert "[1]" not in sec and ">注</a>" not in sec
-        assert '<p class="biaoti2">带注的小标题<a class="duokan-footnote" epub:type="noteref" href="#note3" id="note_ref3">' in sec
-        # Only a pius1 chapter title loses the generated blank paragraph. A
-        # blank paragraph after the biaoti2 subheading must be preserved.
-        h2_at = sec.index('<p class="biaoti2">')
-        assert h2_at < sec.index('<p><br /></p>', h2_at) < sec.index('重复引用', h2_at), sec
+        assert '<p class="pius1">带注的小标题<a class="duokan-footnote" epub:type="noteref" href="#note3" id="note_ref3">' in sec
+        # pius1 is the only heading class; blank paragraphs around it are removed.
+        h2_at = sec.index('<p class="pius1">带注的小标题')
+        after_h2 = sec[sec.index('</p>', h2_at) + 4:].lstrip()
+        assert after_h2.startswith('<aside'), sec
         assert 'href="#note1" id="note_ref4"' in sec
         assert sec.count('<aside epub:type="footnote"') == 3
         assert sec.index('id="note_ref1"') < sec.index('<aside epub:type="footnote" id="note1"')
@@ -703,7 +703,7 @@ def test_loose_mode():
         assert "OEBPS/Images/unused.jpg" not in names
         assert z.read("OEBPS/Images/note.png") == (ROOT / "assets" / "Images" / "note.png").read_bytes()
         sec = z.read("OEBPS/Text/Section000.xhtml").decode("utf-8")
-        assert '<p class="biaoti2">一个小节</p>' in sec
+        assert '<p>一个小节</p>' in sec
         assert '<div class="illus duokan-image-single"><img alt="001" src="../Images/001.jpg"/></div>' in sec
         from io import BytesIO
         from fontTools.ttLib import TTFont
@@ -1232,8 +1232,8 @@ def check_v13_section_indent():
     assert mod.normalize_section_text("　　　　　　一") == "　　　　一"
     assert mod.normalize_section_text("　　　　　　　　　　　　一") == "　　　　　　　　　　一"
     assert mod.normalize_section_text(" 　　一") == " 　　一", "half-width leading space is not eligible"
-    assert mod.normalize_section_text("甲　乙　") == "甲　乙　", "keep U+3000 after the start"
-    assert mod.normalize_section_text("　　甲　乙　") == "甲　乙　"
+    assert mod.normalize_section_text("甲　乙　") == "甲　乙", "strip trailing U+3000"
+    assert mod.normalize_section_text("　　甲　乙　") == "甲　乙"
     plain = [{"kind": "para", "text": "　　<br/>"}, {"kind": "para", "text": "　　　　<ruby>生乃所應恐怖的肉親<rt>生乃所應恐怖的肉親</rt></ruby>"}]
     normalized = mod.normalize_body_blocks(plain)
     assert normalized[0]["text"] == "<br/>"

@@ -58,6 +58,58 @@ def clean_ws(s):
     """Collapse only ASCII whitespace; U+3000 (full-width space) is text."""
     return _ASCII_WS.sub(" ", s or "").strip(" \t\r\n\f\v")
 
+_SYMBOL_RULES_CACHE = None
+
+def _is_cjk_char(ch):
+    return bool(ch) and (0x3400 <= ord(ch) <= 0x9FFF or 0xF900 <= ord(ch) <= 0xFAFF
+                         or 0x3040 <= ord(ch) <= 0x30FF)
+
+def load_symbol_rules():
+    """Load the user-editable symbol rule list from config/symbol-rules.json."""
+    global _SYMBOL_RULES_CACHE
+    if _SYMBOL_RULES_CACHE is None:
+        path = Path(__file__).resolve().parents[2] / "config" / "symbol-rules.json"
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            rules = data.get("rules", [])
+            if not isinstance(rules, list):
+                raise ValueError("rules must be a list")
+            _SYMBOL_RULES_CACHE = [r for r in rules if isinstance(r, dict) and r.get("char")]
+        except Exception as exc:
+            raise PlanError("invalid symbol-rules.json: %s" % exc)
+    return _SYMBOL_RULES_CACHE
+
+def apply_symbol_rules(text):
+    """Apply only the symbols in the user-editable list; never touch ordinary
+    Chinese punctuation. Unknown/context-unsure characters remain unchanged."""
+    text = text or ""
+    by_char = {}
+    for r in load_symbol_rules():
+        by_char.setdefault(r["char"], []).append(r)
+    out = []
+    for i, ch in enumerate(text):
+        rules = by_char.get(ch)
+        if not rules:
+            out.append(ch)
+            continue
+        prev = text[i - 1] if i else ""
+        nxt = text[i + 1] if i + 1 < len(text) else ""
+        changed = None
+        for r in rules:
+            if r.get("action") == "keep":
+                continue
+            for case in (r.get("replace") or [{"when": r.get("when", "always"), "with": r.get("replacement")}]):
+                when = case.get("when", "always")
+                ok = (when == "always" or (when == "between_cjk" and _is_cjk_char(prev) and _is_cjk_char(nxt))
+                      or (when == "between_digits" and prev.isdigit() and nxt.isdigit()))
+                if ok and case.get("with"):
+                    changed = case["with"]
+                    break
+            if changed is not None:
+                break
+        out.append(changed if changed is not None else ch)
+    return "".join(out)
+
 def normalize_body_text(text):
     """Clean layout-only noise in body/afterword text without changing words.
 
@@ -69,12 +121,8 @@ def normalize_body_text(text):
     return (text or "").translate(_FULLWIDTH_ALNUM).lstrip(" \u3000").rstrip(" ")
 
 def normalize_section_text(text):
-    """Remove at most two leading U+3000 from a Section/afterword paragraph.
-
-    Only U+3000 at the very start is eligible. ASCII spaces are not layout
-    indentation for this rule, and U+3000 inside or at the end is preserved.
-    """
-    text = (text or "").translate(_FULLWIDTH_ALNUM).rstrip(" ")
+    """Strip at most two leading spaces and all trailing full-width spaces."""
+    text = apply_symbol_rules((text or "").translate(_FULLWIDTH_ALNUM)).rstrip(" \u3000")
     n = 0
     while n < 2 and n < len(text) and text[n] == "\u3000":
         n += 1
@@ -124,7 +172,7 @@ def normalize_body_inline_html(markup):
             continue
         # inline_html escapes &, < and >. Decode first so entities such as
         # &amp; keep their literal meaning while we rewrite visible text.
-        plain = html.unescape(part).translate(_FULLWIDTH_ALNUM)
+        plain = apply_symbol_rules(html.unescape(part).translate(_FULLWIDTH_ALNUM))
         texts.append(i)
         parts[i] = plain
     if texts:
@@ -166,6 +214,28 @@ def drop_blank_after_pius1(lines):
             continue
         out.append(line)
     return out
+
+def drop_blank_around_headings(lines):
+    """Final-stage cleanup: no blank-body paragraph immediately touching a
+    p.pius1 heading or a Postscript h4 title. Multiple blank runs are removed.
+    b.biaoti1/b.biaoti2 are separators, not headings, and stay untouched."""
+    def is_title(line):
+        return bool(_PIUS1_LINE_RE.match(line or "")
+                    or re.match(r"^\s*<h4(?:\s[^>]*)?>.*</h4>\s*$", line or "", re.S))
+    out = list(lines)
+    drop = set()
+    for i, line in enumerate(out):
+        if not is_title(line):
+            continue
+        j = i - 1
+        while j >= 0 and _BLANK_BR_LINE_RE.match(out[j]):
+            drop.add(j)
+            j -= 1
+        j = i + 1
+        while j < len(out) and _BLANK_BR_LINE_RE.match(out[j]):
+            drop.add(j)
+            j += 1
+    return [line for i, line in enumerate(out) if i not in drop]
 
 def compact_css(text):
     """Remove empty lines (and trailing whitespace) without changing CSS rules."""
@@ -457,6 +527,7 @@ HEADING_FALLBACK_TOPIC = "heading_fallback"
 OPTIONAL_CONFIRMATION_TOPICS = {
     HEADING_FALLBACK_TOPIC: "源正文没有小标题时，是否允许生成小标题并移除其后的空白段落",
     "trailing_divider_naming": "正文末尾的隔页没有后续 Section 时，确认其 Divider 编号/命名方式",
+    "whitespace_layout": "正文普通段落剩余连续多个全角空格的排版方式（先展示给用户确认）",
 }
 
 _ASCII_WS = re.compile(r"[ \t\r\n\f\v]+")

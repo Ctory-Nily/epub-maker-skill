@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "description": "正文特殊符号处理清单。可自行添加、删除或修改 rules 中的条目。action: replace / keep / ask；when: always / between_cjk / between_digits。when 不满足且 otherwise=ask 时保持原字符并发给用户确认。",
+  "rules": [
+    {"char": "．", "replace": [{"when": "between_cjk", "with": "·"}], "otherwise": "ask", "note": "人名中的间隔号用 ·；不是人名时询问用户"},
+    {"char": "‧", "replace": [{"when": "between_digits", "with": "."}, {"when": "between_cjk", "with": "·"}], "otherwise": "ask", "note": "数字之间用 .；人名之间用 ·；无法判断时询问用户"},
+    {"char": "╳", "action": "replace", "replacement": "×", "when": "always", "otherwise": "keep", "note": "交叉乘号统一为 ×"},
+    {"char": "♪", "action": "keep", "when": "always", "warn": true, "note": "不替换文本，只提醒确认所用字体是否含该符号"}
+  ]
+}
