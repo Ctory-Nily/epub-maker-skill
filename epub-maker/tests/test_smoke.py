@@ -1154,16 +1154,23 @@ def check_bundled_reference_pages():
     """The editable split pages must stay the exact pages inside the template."""
     template = ROOT / "templates" / "book" / "epub-template.epub"
     pages_dir = ROOT / "templates" / "pages"
-    page_names = [
-        "cover.xhtml", "title.xhtml", "message.xhtml", "summary.xhtml",
-        "illus1.xhtml", "contents.xhtml", "Section000.xhtml", "Postscript.xhtml",
-    ]
+    page_names = {
+        "tmp-cover.xhtml": "cover.xhtml",
+        "tmp-title.xhtml": "title.xhtml",
+        "tmp-message.xhtml": "message.xhtml",
+        "tmp-summary.xhtml": "summary.xhtml",
+        "tmp-illus1.xhtml": "illus1.xhtml",
+        "tmp-contents.xhtml": "contents.xhtml",
+        "tmp-section000.xhtml": "Section000.xhtml",
+        "tmp-postscript.xhtml": "Postscript.xhtml",
+    }
+    assert {p.name for p in pages_dir.glob("*.xhtml")} == set(page_names)
     with zipfile.ZipFile(template) as z:
-        for name in page_names:
-            assert z.read("OEBPS/Text/" + name) == (pages_dir / name).read_bytes(), name
+        for editable_name, archive_name in page_names.items():
+            assert z.read("OEBPS/Text/" + archive_name) == (pages_dir / editable_name).read_bytes(), editable_name
         assert "font-face" in z.read("OEBPS/Styles/style.css").decode("utf-8")
         assert z.testzip() is None
-    title = (pages_dir / "title.xhtml").read_text(encoding="utf-8")
+    title = (pages_dir / "tmp-title.xhtml").read_text(encoding="utf-8")
     assert "<style type=\"text/css\">" in title
     assert ".tco1 {" in title and ".tco2 {" in title and ".tco3 {" in title
     print("BUNDLED REFERENCE SPLIT PAGES TEST: PASS")

@@ -19,10 +19,9 @@ description: 把中文 EPUB，或 TXT + 图片 + 字体散件，按用户自制�
 | --- | --- |
 | `scripts/epub_restyle.py` | 唯一命令行入口 |
 | `scripts/epubmaker/` | 检查、确认、模板、渲染、构建、验证、清理模块 |
-| `templates/pages/*.xhtml`（非 `tmp-*`） | 仓库参考模板的八个逐页拆分原件：`cover`、`title`、`message`、`summary`、`illus1`、`contents`、`Section000`、`Postscript`；含 `title.xhtml` 的嵌入配色，不是新书书稿 |
-| `templates/pages/tmp-*.xhtml` | 简化的通用兜底骨架，仅在自排或参考模板未覆盖时使用，不是书稿内容 |
+| `templates/pages/tmp-*.xhtml` | 仓库参考模板的八个逐页拆分文件：`tmp-cover`、`tmp-title`、`tmp-message`、`tmp-summary`、`tmp-illus1`、`tmp-contents`、`tmp-section000`、`tmp-postscript`，对应归档内同名去掉 `tmp-` 的页面；保留实际标签、类名、行内样式与 `tmp-title.xhtml` 的嵌入配色，不是新书书稿 |
 | `templates/book/epub-template.epub` | 用户没有自制成品时优先参照的仓库整书模板；自带页面结构、基础 CSS 与副封面配色 |
-| `assets/style.css` | 仅在确认使用内置样式时采用的兜底 CSS；不提供已移除的 `tco0`–`tco6`、`box1`–`box4`、`upper` |
+| `assets/style.css` | 仅在确认使用内置样式时采用的兜底 CSS |
 | `assets/Images/note.png` | 每本成品必带的注释图标；不改名、不重绘、不改字节 |
 | `config/symbol-rules.json` | 用户可维护的异常符号处理清单 |
 | `tests/test_smoke.py` | 合成书稿回归测试；不访问网络 |
@@ -97,7 +96,7 @@ python scripts/epub_restyle.py use-template .\work\book\plan.json .\成品参考
 
 记录命令的准确参数看 `python scripts/epub_restyle.py <子命令> --help` 和 [模板](references/template.md)。没有用户成品时，无参考制作流程照旧，不跳过检查、确认、构建和验收；页面布局优先参照仓库自带的 `templates/book/epub-template.epub`，用 `use-template` 导入这份参考即可。它是排版参考，不是新书内容的来源，仍须让用户确认副封面和字体安排，画面与文字字段的核对不能省。
 
-**副封面不是可选装饰。** 缺了就要做：可先看 `templates/pages/title.xhtml` 的实际结构和配色（通过 `use-template` 导入整书模板，不直接复制示例字样）；也可用 `templates/pages/tmp-title.xhtml` 作为简化自排起点。无论哪种方式，都使用模板报告的真实书名/作者/卷号，且必须经用户确认文字字段。不能留旧卷字，也不能只有空白 `title.xhtml`。
+**副封面不是可选装饰。** 缺了就要做：通过 `use-template` 导入整书模板可沿用参考副封面，也可查看 `templates/pages/tmp-title.xhtml` 的实际结构和配色，但不直接复制示例字样。自行设计时用已有 class 写完整 `title.xhtml`，新样式放 `extra_css`。无论哪种方式，都使用模板报告的真实书名/作者/卷号，且必须经用户确认文字字段。不能留旧卷字，也不能只有空白 `title.xhtml`。
 
 ## 第四步：编辑计划，按规则处理书稿
 

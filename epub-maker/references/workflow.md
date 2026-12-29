@@ -9,7 +9,7 @@
 - **源书**：要排版的中文 EPUB，或 TXT + 图片 + 字体散件。它提供本书的文字、图片、作者、卷号、简介、制作信息、脚注等真实信息。
 - **成品模板**：用户过去做好的同系列 EPUB。它提供版式、CSS、字体槽位、页面骨架、副封面排法。它只可参考结构和样式，**旧卷正文、封面、简介、制作信息、彩页不是新书内容**。
 
-`templates/pages/` 中非 `tmp-` 的八页（`cover.xhtml`、`title.xhtml`、`message.xhtml`、`summary.xhtml`、`illus1.xhtml`、`contents.xhtml`、`Section000.xhtml`、`Postscript.xhtml`）是 `templates/book/epub-template.epub` 的逐页拆分原件，保留实际标签、类名与行内样式；`templates/pages/tmp-*.xhtml` 是简化的通用兜底骨架。先问是否用用户成品；没有成品时流程照旧，页面布局优先参照仓库模板，导入它（`use-template`）即可。副封面、字体和页面取舍仍须确认；仓库模板和内置兜底仍有差别，不要冒充用户确定的视觉方案。页面示例文字只是占位，不要复制进新书；不要未经许可把用户的源书或模板复制进技能目录。
+`templates/pages/` 中的八个 `tmp-*.xhtml`（`tmp-cover`、`tmp-title`、`tmp-message`、`tmp-summary`、`tmp-illus1`、`tmp-contents`、`tmp-section000`、`tmp-postscript`）是 `templates/book/epub-template.epub` 的逐页拆分原件，保留实际标签、类名与行内样式；归档内的页面仍使用 `cover.xhtml`、`title.xhtml`、`Section000.xhtml` 等原文件名。先问是否用用户成品；没有成品时流程照旧，页面布局优先参照仓库模板，导入它（`use-template`）即可。副封面、字体和页面取舍仍须确认；仓库模板和内置兜底仍有差别，不要冒充用户确定的视觉方案。页面示例文字只是占位，不要复制进新书；不要未经许可把用户的源书或模板复制进技能目录。
 
 成品目录的一般形状：
 
@@ -117,7 +117,7 @@ python scripts/epub_restyle.py inspect-loose --title "大标题" --author "作�
 `use-template` 会在工作目录生成 `template-style.css`、模板额外样式副本 `template-style-extra.css`、复制模板字体、候选副封面与目录骨架，并写 `template-report.md`。它会扫描模板所有 XHTML，将其中的 `<style>` 块按源顺序提取合并到 `template-style-extra.css`，从生成的工作副本移除该块（原模板不动，行内 `style` 属性保留）。报告会标出来源、配色声明及潜在冲突。读完报告，对比模板与源书。
 
 - **副封面沿用**：用 `use-template ... --replace "旧字=新字"` 做可见文字的精确替换（可重复）。一个字符串被拆到多个 span 时整串替换可能不命中，先看候选输出；只改可见文字，CSS/标签/属性不动。把替换后的文字逐项让用户核对，然后 `template-title ... --value template --user-said "...实际回复..."`。
-- **自行排副封面**：用模板/内置 class 写完整 `title.xhtml`（如从 `templates/pages/tmp-title.xhtml` 开始），新样式放独立 `extra_css`，不要整段 inline style/`<style>`。确认文字和设计后 `template-title ... --value custom --user-said "..."`。自排不意味着可以编造画师或副标题。
+- **自行排副封面**：用模板/内置 class 写完整 `title.xhtml`，新样式放独立 `extra_css`，不要整段 inline style/`<style>`。`templates/pages/tmp-title.xhtml` 可作为参考副封面的结构与配色示例，不是自排时直接套用的空白骨架。确认文字和设计后 `template-title ... --value custom --user-said "..."`。自排不意味着可以编造画师或副标题。
 - **字体策略**：报告中的可用字体是复制来的；`.ttf/.otf/.woff/.woff2` 槽位见 [字体与图片](fonts.md)。用户明确选择后 `template-font ... --value "<决定>" --user-said "..."`。不自行替换、不用“看起来差不多”的字体重命名。
 - **模板独立额外文件**：仅当模板同时有基准与独立 `style-extra.css` 时需要问整份保留哪一些，再 `template-css`。`drop` 等选择有组合限制，读报错再问用户：例如去掉基准但留 extra 不能静默决定，需问是内置基准 + 模板 extra，还是两者都不用。只有页内嵌 CSS 时不走这步，构建时自动进入额外 CSS。
 - **模板 CSS 冲突**：若报告列 `C1`、`C2`…，逐项把来源、选择器/属性、基础 `style.css` 值与额外 CSS 值给用户看，说明 `base` 保留基础值/移除生成 extra 的冲突声明，`extra` 相反。收到用户选择后 `template-conflict ... --set C1=extra --user-said "<原话>"`；仅当用户明确全部同边才用 `--all base|extra`。未记录时 build 拒绝，不能凭偏好填，也不能只删除整个样式文件。

@@ -1,6 +1,6 @@
 # 模板与成品结构
 
-模板是你过去的**成品卷**，用它决定这本书怎样呈现。新书的源文、图片和元数据仍来自新书；不要沿用旧卷的文字内容。没有用户成品时，整套流程照旧，页面布局优先参照仓库的整书模板 `templates/book/epub-template.epub`，用 `use-template` 导入即可。`templates/pages/` 中非 `tmp-` 的八页（含 `title.xhtml`、`message.xhtml`、`Section000.xhtml`、`Postscript.xhtml`）是整书模板 `OEBPS/Text/` 的逐页拆分原件，保留实际的标签、类名、行内样式与副封面内嵌 `<style>`；`templates/pages/tmp-*.xhtml` 才是简化的通用兜底骨架。这些页里的示例文字只用于说明版式，不是新书内容。仓库模板不等于已经替用户做了字体、副封面文字或页面取舍决定。
+模板是你过去的**成品卷**，用它决定这本书怎样呈现。新书的源文、图片和元数据仍来自新书；不要沿用旧卷的文字内容。没有用户成品时，整套流程照旧，页面布局优先参照仓库的整书模板 `templates/book/epub-template.epub`，用 `use-template` 导入即可。`templates/pages/` 中的八个 `tmp-*.xhtml`（`tmp-cover`、`tmp-title`、`tmp-message`、`tmp-summary`、`tmp-illus1`、`tmp-contents`、`tmp-section000`、`tmp-postscript`）是整书模板 `OEBPS/Text/` 的逐页拆分原件，保留实际的标签、类名、行内样式与副封面内嵌 `<style>`；归档内的页面仍使用 `cover.xhtml`、`title.xhtml`、`Section000.xhtml` 等原文件名。这些页里的示例文字只用于说明版式，不是新书内容。仓库模板不等于已经替用户做了字体、副封面文字或页面取舍决定。
 
 ## 成品目录与书脊
 
@@ -54,7 +54,7 @@ python scripts/epub_restyle.py use-template .\work\book\plan.json .\用户成品
 模板副封面常包含多行书名、副标题、卷号、作者、英文名、插画/画师名。核对真实成品图中每个可见字段：与新书相同的保留；需要换的逐项替换；模板有但新书没有对应信息时不编造，问用户是删除/保留还是不采用该设计。
 
 - 采用结构只换字：`use-template ... --replace "旧字=新字"`（可重复），仅替换可见文字节点，标签、class、属性与 CSS 不动。被拆成多个 span 的整串可能不命中，看候选和 `title_replacements`，用精确文本操作并检查。
-- 自行排版：在完整 XHTML 文件设置 `title_xhtml`。以 `templates/pages/tmp-title.xhtml` 为起点也可以；新增 class/字体/尺寸写到单独 `extra_css`，没有模板时不要在 title 中写 inline `style` 或 `<style>` 块（build 会拒绝）。有模板时 build 放宽这个限制为沿用原页，但模板页里的 `<style>` 由导入流程提取；自己新写样式仍应放 `extra_css`，避免把样式散落页面。
+- 自行排版：用已有 class 写完整 XHTML 文件并设置 `title_xhtml`；新增 class/字体/尺寸写到单独 `extra_css`，没有模板时不要在 title 中写 inline `style` 或 `<style>` 块（build 会拒绝）。有模板时 build 放宽这个限制为沿用原页，但模板页里的 `<style>` 由导入流程提取；自己新写样式仍应放 `extra_css`，避免把样式散落页面。`templates/pages/tmp-title.xhtml` 是参考副封面的拆分原件，不是新书的空白自排骨架。
 - 确认后记录：
 
 ```powershell
@@ -145,16 +145,16 @@ python scripts/epub_restyle.py template-conflict .\work\book\plan.json --all bas
 - 引用编号可递增，`id` 唯一；同一注多处引用时 `id` 不能重复，回链指向第一次引用。aside 的定义 id 对应 ref 的 href。注文原样保留，不翻译/补写/改写编号含义。
 - 源书没有脚注时不因模板有样式而添加；源有孤立或损坏注时报告具体位置问用户。模板 icon `assets/Images/note.png` 每本固定原样进成品，即使不使用 ref。
 
-### 可用类、模板配色与已移除的兜底类
+### 可用类与模板配色
 
-先把实际使用的模板 CSS 当事实来源；没模板、或经确认使用内置 `assets/style.css` 时才从其中选类。不要引用未定义或缺资源的类。内置兜底已经移除 `.tco0`–`.tco6`、`.box1`–`.box4`、`.upper`，不要把它们当作兜底可用类。仓库整书模板的副封面把配色写在页内 `<style>` 中：`.tco1` 白字带棕影、`.tco2` 橙、`.tco3` 蓝；导入时自动提取到额外 CSS。这些是仓库模板的配色，不是内置兜底的新类。
+先把实际使用的模板 CSS 当事实来源；没模板、或经确认使用内置 `assets/style.css` 时才从其中选类。不要引用未定义或缺资源的类。仓库整书模板的副封面把配色写在页内 `<style>` 中：`.tco1` 白字带棕影、`.tco2` 橙、`.tco3` 蓝；导入时自动提取到额外 CSS。
 
 内置兜底常见可用类：
 
 - 对齐/通用：`.illus1`、`.center`、`.right`、`.left`、`.bold`、`.stress`、`.no-d`、`.em04`…`.em30`（字号）、`.fr`/`.fl`（浮动）、`.vt`/`.vb`/`.vm`（垂直对齐）、`.lh`/`.lh1`/`.lh2`（行高）、`.rotate1`/`.rotate2`。
 - 字体：`.tilh`；`.title1`…映射 `title1.ttf`…；`.illus1`…映射 `illus1.ttf`…；样式无对应字体定义时 build 会尝试为提供的槽位加字体类，但仍需字体真存在。不要凭空造一个名字让全部字变默认。
 
-副封面可以先从简：页面保留正确 CSS 链接（`../Styles/style.css`），用已有 class 排书名/作者/卷号，把新规则如 `.title-page { margin-top: 18%; }` 等写独立 `extra_css`。基础骨架见 `templates/pages/tmp-title.xhtml`；有仓库参考时先导入整书模板看它的 title 配色/结构。不要为了漂亮改源书文字、擅自把旧卷作者/插画师留在新卷上，或引入缺失的背景图片。
+副封面可以先从简：页面保留正确 CSS 链接（`../Styles/style.css`），用已有 class 排书名/作者/卷号，把新规则如 `.title-page { margin-top: 18%; }` 等写独立 `extra_css`。有仓库参考时先导入整书模板沿用或查看它的 title 配色/结构；`templates/pages/tmp-title.xhtml` 是这份参考副封面的拆分原件。不要为了漂亮改源书文字、擅自把旧卷作者/插画师留在新卷上，或引入缺失的背景图片。
 
 ## 书稿转换边界速查
 
