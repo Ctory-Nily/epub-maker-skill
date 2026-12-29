@@ -1,6 +1,6 @@
 # 模板与成品结构
 
-模板是你过去的**成品卷**，用它决定这本书怎样呈现。新书的源文、图片和元数据仍来自新书；不要沿用旧卷的文字内容。没有用户成品时，整套流程照旧，页面布局优先参照仓库的整书模板 `templates/book/epub-template.epub`，用 `use-template` 导入即可；`templates/pages/tmp-*.xhtml` 是逐页骨架。仓库模板不是新书内容的来源，也不等于已经替用户做了字体、副封面文字或页面取舍决定。
+模板是你过去的**成品卷**，用它决定这本书怎样呈现。新书的源文、图片和元数据仍来自新书；不要沿用旧卷的文字内容。没有用户成品时，整套流程照旧，页面布局优先参照仓库的整书模板 `templates/book/epub-template.epub`，用 `use-template` 导入即可。`templates/pages/` 中非 `tmp-` 的八页（含 `title.xhtml`、`message.xhtml`、`Section000.xhtml`、`Postscript.xhtml`）是整书模板 `OEBPS/Text/` 的逐页拆分原件，保留实际的标签、类名、行内样式与副封面内嵌 `<style>`；`templates/pages/tmp-*.xhtml` 才是简化的通用兜底骨架。这些页里的示例文字只用于说明版式，不是新书内容。仓库模板不等于已经替用户做了字体、副封面文字或页面取舍决定。
 
 ## 成品目录与书脊
 

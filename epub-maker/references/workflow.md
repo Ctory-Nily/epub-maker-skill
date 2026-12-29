@@ -9,7 +9,7 @@
 - **源书**：要排版的中文 EPUB，或 TXT + 图片 + 字体散件。它提供本书的文字、图片、作者、卷号、简介、制作信息、脚注等真实信息。
 - **成品模板**：用户过去做好的同系列 EPUB。它提供版式、CSS、字体槽位、页面骨架、副封面排法。它只可参考结构和样式，**旧卷正文、封面、简介、制作信息、彩页不是新书内容**。
 
-`templates/pages/tmp-*.xhtml` 是页面骨架，`templates/book/epub-template.epub` 是完整的仓库参考模板。先问是否用用户成品；没有成品时流程照旧，页面布局优先参照仓库模板，导入它（`use-template`）即可，副封面/字体/页面取舍仍须确认；仓库模板和内置兜底仍有差别，不要冒充用户确定的视觉方案。不要未经许可把用户的源书或模板复制进技能目录。
+`templates/pages/` 中非 `tmp-` 的八页（`cover.xhtml`、`title.xhtml`、`message.xhtml`、`summary.xhtml`、`illus1.xhtml`、`contents.xhtml`、`Section000.xhtml`、`Postscript.xhtml`）是 `templates/book/epub-template.epub` 的逐页拆分原件，保留实际标签、类名与行内样式；`templates/pages/tmp-*.xhtml` 是简化的通用兜底骨架。先问是否用用户成品；没有成品时流程照旧，页面布局优先参照仓库模板，导入它（`use-template`）即可。副封面、字体和页面取舍仍须确认；仓库模板和内置兜底仍有差别，不要冒充用户确定的视觉方案。页面示例文字只是占位，不要复制进新书；不要未经许可把用户的源书或模板复制进技能目录。
 
 成品目录的一般形状：
 

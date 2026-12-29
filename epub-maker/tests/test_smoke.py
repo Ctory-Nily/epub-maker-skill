@@ -1150,11 +1150,31 @@ def check_v13_section_indent():
     print("V13 SECTION LEADING INDENT TEST: PASS")
 
 
+def check_bundled_reference_pages():
+    """The editable split pages must stay the exact pages inside the template."""
+    template = ROOT / "templates" / "book" / "epub-template.epub"
+    pages_dir = ROOT / "templates" / "pages"
+    page_names = [
+        "cover.xhtml", "title.xhtml", "message.xhtml", "summary.xhtml",
+        "illus1.xhtml", "contents.xhtml", "Section000.xhtml", "Postscript.xhtml",
+    ]
+    with zipfile.ZipFile(template) as z:
+        for name in page_names:
+            assert z.read("OEBPS/Text/" + name) == (pages_dir / name).read_bytes(), name
+        assert "font-face" in z.read("OEBPS/Styles/style.css").decode("utf-8")
+        assert z.testzip() is None
+    title = (pages_dir / "title.xhtml").read_text(encoding="utf-8")
+    assert "<style type=\"text/css\">" in title
+    assert ".tco1 {" in title and ".tco2 {" in title and ".tco3 {" in title
+    print("BUNDLED REFERENCE SPLIT PAGES TEST: PASS")
+
+
 if __name__ == "__main__":
     check_name_patterns()
     check_css_conflict_parser()
     check_v10_formatting_and_gate()
     check_v13_section_indent()
+    check_bundled_reference_pages()
     test_epub_mode()
     test_illustrated_contents_lead()
     test_loose_mode()

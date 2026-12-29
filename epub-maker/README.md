@@ -1,4 +1,4 @@
-# epub-maker 1.01
+# epub-maker 1.02
 
 给 DeepSeek Harness 的中文 EPUB 模板重排技能：把已有中文 EPUB，或 TXT + 图片 + 字体散件，换成用户自制成品卷的版式。**只排版，不改写书稿文字。**
 
@@ -14,7 +14,7 @@
 | 用户自制成品 EPUB | **首选模板**：CSS、字体槽、目录/副封面结构、版式 class。不会把旧卷正文/简介/彩页当新书内容。 |
 | 用户提供的原字体 | 成品实际使用的字体；默认完整原样嵌入。 |
 
-没有自制成品时，流程照旧；页面布局优先参照仓库整书模板 [templates/book/epub-template.epub](templates/book/epub-template.epub)，可从 [templates/pages](templates/pages) 取页面骨架。仓库模板提供页面结构、基础 CSS、副封面排版及自带配色；它不是新书文字内容的来源，字体仍需用户提供，副封面文字、页面取舍和文件名仍要确认。它是排版参考，不是可替代目检的自动成书器。
+没有自制成品时，流程照旧；页面布局优先参照仓库整书模板 [templates/book/epub-template.epub](templates/book/epub-template.epub)。[templates/pages](templates/pages) 下同时提供仓库模板 `OEBPS/Text/` 的**八个逐页拆分文件**，可单独查看参考页面的实际标签、类名、行内样式和内嵌 CSS。仓库模板提供页面结构、基础 CSS、副封面排版及自带配色；它不是新书文字内容的来源，字体仍需用户提供，副封面文字、页面取舍和文件名仍要确认。它是排版参考，不是可替代目检的自动成书器。
 
 ## 制作流程
 
@@ -76,7 +76,7 @@ python scripts/epub_restyle.py cleanup .\work\book\plan.json --user-said "<用�
 
 其他专用操作：`confirm-divider` 记录用户已确认的非章首隔页命名；`template-title`、`template-font`、`template-css`、`template-conflict` 的含义和允许值见 [确认规则](references/confirmations.md) 与 [模板](references/template.md)。用户未回复或只回复一部分时停止等用户，不拿脚本闸门替代理解。
 
-## 当前规则（1.01）
+## 当前规则（1.02）
 
 - **标题 / 隔断符**：只有 `p.pius1` 是小标题，写时去首尾全角空白；`p.biaoti1`、`p.biaoti2` 是全书隔断符样式。先展示候选和模板中的实际样式，用户选定一种（或无）后全书统一，不改符号文字、不编造。未确认候选时 `build` 拒绝。只清除 `p.pius1` 和后记/特典 `h4` 上下紧邻的空行段，不动隔断符上下。
 - **普通段落空白**：正文/后记段首最多去掉两个全角空格 `　`；段尾全角空格清掉。清理后普通段落中仍有连续多个 `　` 时 `build` 拒绝：把原句和建议给用户，按回复改，或用户明确同意保留才记录 `whitespace_layout`。
@@ -103,7 +103,8 @@ python scripts/epub_restyle.py cleanup .\work\book\plan.json --user-said "<用�
 | 字体与图片 | [references/fonts.md](references/fonts.md) |
 | 交付后清理 | [references/cleanup.md](references/cleanup.md) |
 | 兜底基础样式 | [assets/style.css](assets/style.css)；已移除 `tco0`–`tco6`、`box1`–`box4`、`upper`，不再提供这些内置类 |
-| 可编辑页面骨架 | [templates/pages](templates/pages)：`tmp-cover.xhtml`、`tmp-title.xhtml`、`tmp-message1.xhtml`、`tmp-message2.xhtml`、`tmp-summary1.xhtml`、`tmp-contents.xhtml`、`tmp-postscript.xhtml`、`tmp-ebook.xhtml` |
+| 参考模板逐页拆分 | [templates/pages](templates/pages)：`cover.xhtml`、`title.xhtml`、`message.xhtml`、`summary.xhtml`、`illus1.xhtml`、`contents.xhtml`、`Section000.xhtml`、`Postscript.xhtml`；与整书模板内的页面逐字节一致 |
+| 通用可编辑页面骨架 | 同在 [templates/pages](templates/pages)：`tmp-cover.xhtml`、`tmp-title.xhtml`、`tmp-message1.xhtml`、`tmp-message2.xhtml`、`tmp-summary1.xhtml`、`tmp-contents.xhtml`、`tmp-postscript.xhtml`、`tmp-ebook.xhtml`；仅作参考模板未覆盖时的兜底 |
 | 仓库整书参考模板 | [templates/book/epub-template.epub](templates/book/epub-template.epub)：无用户自制成品时优先用它；副封面页内嵌 `tco1`–`tco3` 配色 |
 | 符号清单 | [config/symbol-rules.json](config/symbol-rules.json) |
 | 注释图标 | [assets/Images/note.png](assets/Images/note.png)：原名、原字节进入每本成品 `OEBPS/Images/note.png` |
