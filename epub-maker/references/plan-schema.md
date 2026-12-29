@@ -33,7 +33,7 @@
 | `title_xhtml` | 副封面文件的路径，相对计划目录或绝对值。`title.xhtml` 输出的内容来自这里；缺失则生成空白提醒，不能直接交付。 |
 | `extra_css` | 本次新增样式文件路径（相对计划目录或绝对值）；输出落在 `style-extra.css`。 |
 | `separator_style` | `confirm-separator` 写的整本选择 `{class: "biaoti1"|"biaoti2"|"none", user_said: "..."}`。 |
-| `template_clone`、`template_confirmations` | `use-template` 及 `template-title`、`template-font`、`template-css` 的导入状态与真实回复。 |
+| `template_clone`、`template_confirmations` | `use-template` 导入状态（CSS 路径/来源、是否需独立 extra 取舍、基础与额外 CSS 冲突 `css_conflicts`）及 `template-title`、`template-font`、`template-css`、`template-conflict` 的真实回复（`css_conflicts` 逐项记录）。 |
 
 路径可以是工作目录相对值或绝对路径；最终写入成品的图片名由计划指定/归一化。不要让用户系统临时路径成为不该打包的相对资源。
 
@@ -126,7 +126,7 @@ Loose 示例：
 - `use-template <plan> <template.epub>` 把模板信息写入 `template_clone`、在工作目录放复制后的标题候选（`template-title-…xhtml`）、目录候选（`template-contents-…`）、字体和样式副本，并写 `template-report.md`。计划 `title_xhtml` 指到候选；只改它的可见文字，别修改模板原书。
 - `template_confirmations.title_mode` 和 `.font_policy` 是含 `value` 与 `user_said` 的记录。通过 `template-title`、`template-font` 或使用 `use-template --title-mode --font-policy --user-said` 写入。`value` 可按实际答复描述，通常副封面用 `template`（沿用模式）或 `custom`（另排）；不要只因为程序接受任意非空字符串就乱写。
 - `template_confirmations.css` 含 `style`、`extra`、`user_said`，由 `template-css` 写入。选项与报告影响见 [模板与成品结构](template.md)。模板 CSS 选择是路径闸门，也要实际核对模板报告中的样式效果。
-- `extra_css` 是**本次书**追加文件，不是模板复制件。你可以在其中定义副封面方案、对模板原类不合适的局部样式等；build 把有效新规则归入成品 `style-extra.css`。不要整份重贴模板 CSS，以免重复规则/字体名冲突。模板自带 extra 的处理看其确认结果，不能与本次新规则混为一谈。
+- `extra_css` 是**本次书**追加文件，不是模板复制件。你可以在其中定义副封面方案、对模板原类不合适的局部样式等；build 把有效新规则追加到成品 `style-extra.css`。不要整份重贴模板 CSS，以免重复规则/字体名冲突。模板自带的页内 `<style>` 在导入时自动提取为额外 CSS 来源；若模板另有独立 `style-extra.css`，其处理看 `template-css` 确认结果，不能与本次新规则混为一谈。若 `template_clone.css_conflicts` 有 `C1`…，用 `template-conflict` 逐条记录用户选择；未处理时 build 拒绝，处理只修改生成的副本中的对应声明。
 
 ## 符号规则
 

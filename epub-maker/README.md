@@ -1,4 +1,4 @@
-# epub-maker 1.00
+# epub-maker 1.01
 
 给 DeepSeek Harness 的中文 EPUB 模板重排技能：把已有中文 EPUB，或 TXT + 图片 + 字体散件，换成用户自制成品卷的版式。**只排版，不改写书稿文字。**
 
@@ -14,7 +14,7 @@
 | 用户自制成品 EPUB | **首选模板**：CSS、字体槽、目录/副封面结构、版式 class。不会把旧卷正文/简介/彩页当新书内容。 |
 | 用户提供的原字体 | 成品实际使用的字体；默认完整原样嵌入。 |
 
-没有自制成品时可从 [templates/pages](templates/pages) 和 [templates/book/epub-template.epub](templates/book/epub-template.epub) 起步；那只是骨架，不是自动还原好的高保真模板。
+没有自制成品时，流程照旧；页面布局优先参照仓库整书模板 [templates/book/epub-template.epub](templates/book/epub-template.epub)，可从 [templates/pages](templates/pages) 取页面骨架。仓库模板提供页面结构、基础 CSS、副封面排版及自带配色；它不是新书文字内容的来源，字体仍需用户提供，副封面文字、页面取舍和文件名仍要确认。它是排版参考，不是可替代目检的自动成书器。
 
 ## 制作流程
 
@@ -24,7 +24,7 @@
 | --- | --- | --- |
 | 1. 检查 | `inspect-epub` / `inspect-loose` 建立工作目录；读报告、实际看全部图片，分清源书已有内容和要生成的成品页。 | [制作流程 §1](references/workflow.md)、[报告读法与计划](references/plan-schema.md) |
 | 2. 确认 | 先内嵌工作目录 `images/` 的全部图片预览，再用纯文字编号提问。页面、图片角色、额外小图、命名、出版社按真实回复记录；缺一部分就停下等。 | [确认规则](references/confirmations.md) |
-| 3. 模板与字体 | 可选 `use-template`；读模板报告，逐项确认副封面文字/替换、字体策略、CSS 保留方式；提供并分配字体槽。 | [模板与成品结构](references/template.md)、[字体与图片](references/fonts.md) |
+| 3. 模板与字体 | 用户有成品就 `use-template` 该成品；无参考时优先 `use-template` 仓库整书模板。读报告，逐项确认副封面文字/替换、字体策略、模板 CSS；提供并分配字体槽。 | [模板与成品结构](references/template.md)、[字体与图片](references/fonts.md) |
 | 4. 制作 | 编辑 `plan.json`，按源书顺序生成页面、副封面、目录、隔断符、正文、后记、特典；只做已允许的机械清洁。 | [计划格式](references/plan-schema.md)、[模板 CSS/class](references/template.md) |
 | 5. 构建验收 | `name` 预览经用户确认 → `build` → `verify`；读警告，核对封面/副封面、目录、链接、脚注、图片和字体。 | [制作流程 §5–6](references/workflow.md)、[确认规则](references/confirmations.md) |
 | 6. 交付与清理 | 报告实际成品、页数、图片/字体、警告和未用图。交付后才可 `cleanup --dry-run`，展示影响和完整路径，用户明确同意才删除工作目录。 | [交付后清理](references/cleanup.md) |
@@ -55,7 +55,11 @@ python scripts/epub_restyle.py confirm-separator .\work\book\plan.json biaoti1 -
 python scripts/epub_restyle.py use-template .\work\book\plan.json .\成品参考.epub
 python scripts/epub_restyle.py template-title .\work\book\plan.json --value template --user-said "<用户原话>"
 python scripts/epub_restyle.py template-font .\work\book\plan.json --value "<字体策略>" --user-said "<用户原话>"
+# 仅当模板另带独立的 style-extra.css、需要选保留方式时
 python scripts/epub_restyle.py template-css .\work\book\plan.json --style keep --extra keep --user-said "<用户原话>"
+# 报告列出 CSS 冲突且用户选定后（逐项或明确整批同边）
+python scripts/epub_restyle.py template-conflict .\work\book\plan.json --set C1=extra --user-said "<用户选择保留额外 CSS 值的原话>"
+python scripts/epub_restyle.py template-conflict .\work\book\plan.json --all base --user-said "<用户明确每个冲突都用基础值的原话>"
 
 # 预览并确认成品文件名/位置
 python scripts/epub_restyle.py name .\work\book\plan.json --dir "<成品目录>"
@@ -70,16 +74,18 @@ python scripts/epub_restyle.py cleanup .\work\book\plan.json --dry-run
 python scripts/epub_restyle.py cleanup .\work\book\plan.json --user-said "<用户同意本次清理的原话>"
 ```
 
-其他专用操作：`confirm-divider` 记录用户已确认的非章首隔页命名；`template-title`、`template-font`、`template-css` 的含义和允许值见 [确认规则](references/confirmations.md) 与 [模板](references/template.md)。用户未回复或只回复一部分时停止等用户，不拿脚本闸门替代理解。
+其他专用操作：`confirm-divider` 记录用户已确认的非章首隔页命名；`template-title`、`template-font`、`template-css`、`template-conflict` 的含义和允许值见 [确认规则](references/confirmations.md) 与 [模板](references/template.md)。用户未回复或只回复一部分时停止等用户，不拿脚本闸门替代理解。
 
-## 当前规则（1.00）
+## 当前规则（1.01）
 
 - **标题 / 隔断符**：只有 `p.pius1` 是小标题，写时去首尾全角空白；`p.biaoti1`、`p.biaoti2` 是全书隔断符样式。先展示候选和模板中的实际样式，用户选定一种（或无）后全书统一，不改符号文字、不编造。未确认候选时 `build` 拒绝。只清除 `p.pius1` 和后记/特典 `h4` 上下紧邻的空行段，不动隔断符上下。
 - **普通段落空白**：正文/后记段首最多去掉两个全角空格 `　`；段尾全角空格清掉。清理后普通段落中仍有连续多个 `　` 时 `build` 拒绝：把原句和建议给用户，按回复改，或用户明确同意保留才记录 `whitespace_layout`。
 - **带 class 的 span**：不自动去壳或删 class；可能承载模板样式。修改前展示原句、拟议改动和影响的 CSS，逐项取得同意。无 class 的纯排版 span 可去壳。
 - **符号清单**：[config/symbol-rules.json](config/symbol-rules.json) 可自行增删改。默认上下文规则为 `．`/`‧` 的间隔号或点号转换、`╳`→`×`、`♪` 保留并提醒检查字体，未列出的异常符号只提示、不擅改。普通中文标点原样保留。
 - **源书已有脚注**：可按模板用 `a.duokan-footnote` 引用 + `aside` 定义 + `duokan-footnote-content` 列表，图标是每本必带的 `../Images/note.png`；不改注文、不新增注释。没有脚注仍打包 `note.png`。
-- **模板 CSS**：用户成品的基础 CSS 优先，不把内置 CSS 叠在它上面。模板有基础+额外两份样式时，先确认再用 `template-css` 记录；模板 extra 和本次新增规则最终在 `OEBPS/Styles/style-extra.css`，由基础 CSS 顶部 `@import`。
+- **模板内嵌 CSS**：`use-template` 会扫描模板所有 XHTML 页面，把 `<style>` 块提取并合并到生成的 `template-style-extra.css`，从生成的副封面/目录工作副本移除该块，保留行内 `style` 属性，不改模板原件。构建把内嵌 CSS 与模板独立 extra、本次 `extra_css` 一起放入 `style-extra.css`，由基础 CSS 顶部 `@import`。仅有内嵌 CSS 时不需要 `template-css` 的整份保留问答。
+- **模板 CSS 冲突**：若内嵌/额外 CSS 与基础 `style.css` 在同作用域、同完整选择器、同名属性上的最终值不同，报告列出 `C1`、`C2`…和两边值。先逐项展示并询问用户选用哪边，再用 `template-conflict` 记录；`base` 保留基础侧、从生成 extra 副本移除冲突声明，`extra` 保留额外侧、从生成基础副本移除冲突声明。未记录前 `build` 拒绝，模板原件不改。这是保守的静态结构检查，不替代完整 CSS 层叠/视觉检查。
+- **独立额外样式文件**：只有模板另带独立 `style-extra.css` 才用 `template-css` 选整份保留方式；保留基础时以用户模板为准，不叠加内置 CSS。
 - **小标题可选**：用户说没有就不追问不编造；文件名中用「大标题 + 序号」即可。文件名预览的字段格式见 [计划格式](references/plan-schema.md)。
 - **字体**：默认原样完整嵌入；`--subset-fonts` 是用户明确同意后的可选项，只在成品副本上按槽位子集化，缺字或失败时报告，不通过改字/换字来凑。槽位、模板字体确认与失败处理方法见 [字体与图片](references/fonts.md)。
 - **XML 与排版输出**：全部成品 XHTML、OPF、NCX 的 `&` 和全角 `＆` 输出为 `&amp;` 且不重复转义；XHTML 标签间只留一个空行，CSS 紧凑。全角拉丁字母数字按已规定边界改 ASCII，不改正文意义。
@@ -96,9 +102,9 @@ python scripts/epub_restyle.py cleanup .\work\book\plan.json --user-said "<用�
 | 成品目录、模板、副封面、CSS、脚注 | [references/template.md](references/template.md) |
 | 字体与图片 | [references/fonts.md](references/fonts.md) |
 | 交付后清理 | [references/cleanup.md](references/cleanup.md) |
-| 兜底基础样式 | [assets/style.css](assets/style.css) |
+| 兜底基础样式 | [assets/style.css](assets/style.css)；已移除 `tco0`–`tco6`、`box1`–`box4`、`upper`，不再提供这些内置类 |
 | 可编辑页面骨架 | [templates/pages](templates/pages)：`tmp-cover.xhtml`、`tmp-title.xhtml`、`tmp-message1.xhtml`、`tmp-message2.xhtml`、`tmp-summary1.xhtml`、`tmp-contents.xhtml`、`tmp-postscript.xhtml`、`tmp-ebook.xhtml` |
-| 最小整书参考 EPUB | [templates/book/epub-template.epub](templates/book/epub-template.epub) |
+| 仓库整书参考模板 | [templates/book/epub-template.epub](templates/book/epub-template.epub)：无用户自制成品时优先用它；副封面页内嵌 `tco1`–`tco3` 配色 |
 | 符号清单 | [config/symbol-rules.json](config/symbol-rules.json) |
 | 注释图标 | [assets/Images/note.png](assets/Images/note.png)：原名、原字节进入每本成品 `OEBPS/Images/note.png` |
 | 新增样式 | 成品 `OEBPS/Styles/style-extra.css`，基础 CSS 顶部 `@import`；没有新增则不创建 |

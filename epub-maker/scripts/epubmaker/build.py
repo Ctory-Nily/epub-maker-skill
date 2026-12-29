@@ -9,6 +9,7 @@ from .fonts import relabel_anchor_preserving_markup, subset_title_fonts
 from .confirm import compose_epub_filename, sync_metadata_from_naming, validate_naming, validate_divider_naming, write_json
 from .common import normalize_xml_ampersands
 from .common import _BLANK_BR_LINE_RE
+from .styles import apply_css_conflict_resolutions
 
 _STYLE_EXTRA_IMPORT = '@import url("style-extra.css");'
 _STYLE_EXTRA_IMPORT_RE = re.compile(r"@import\b[^;]*style-extra\.css[^;]*;", re.I)
@@ -251,6 +252,7 @@ def build_from_plan(plan_path, subset_fonts=False):
     template_css_path = None
     template_extra_path = None
     template_extra_text = ""
+    css_conflict_info = []
     css_choice = "keep" if tc.get("css_file") else "drop"
     css_extra_choice = "keep" if tc.get("css_extra_file") else "drop"
     if tc.get("css_file"):
@@ -265,14 +267,20 @@ def build_from_plan(plan_path, subset_fonts=False):
             raise PlanError("template extra css file not found: %s" % tc["css_extra_file"])
         template_extra_path = exp.resolve()
         rec = (plan.get("template_confirmations") or {}).get("css")
-        if (not isinstance(rec, dict) or not str(rec.get("user_said") or "").strip()
+        if tc.get("css_extra_requires_choice", True) and (not isinstance(rec, dict) or not str(rec.get("user_said") or "").strip()
                 or rec.get("style") not in ("keep", "drop", "builtin") or rec.get("extra") not in ("keep", "drop")):
             raise PlanError(
                 "missing template CSS decision: template has style.css and style-extra.css. "
                 "Ask the user whether to keep style.css content and whether to keep style-extra.css content, "
                 "then run: template-css <plan> --style keep|drop|builtin --extra keep|drop --user-said \"<actual reply>\"")
-        css_choice = rec["style"]
-        css_extra_choice = rec["extra"]
+        if tc.get("css_extra_requires_choice", True):
+            css_choice = rec["style"]
+            css_extra_choice = rec["extra"]
+        else:
+            # Embedded <style> blocks are imported by default.  Only an
+            # existing separate style-extra.css asks the broad keep/drop question.
+            css_choice = "keep" if tc.get("css_file") else "drop"
+            css_extra_choice = "keep"
         if css_choice == "drop" and css_extra_choice == "keep":
             raise PlanError("template CSS choice drop style.css + keep style-extra.css needs another decision: "
                             "ask whether to use the bundled style.css as base with template style-extra.css, "
@@ -292,6 +300,40 @@ def build_from_plan(plan_path, subset_fonts=False):
                              "style_extra_imported_in_template": bool(tc.get("css_extra_imported_in_base"))}
         notes.append("template CSS decision: style.css=%s, style-extra.css=%s" % (css_choice, css_extra_choice))
     base_css_text = _strip_style_extra_imports(base_css_text)
+    conflicts = tc.get("css_conflicts") or []
+    if template_extra_text.strip() and conflicts and css_extra_choice == "keep":
+        resolutions = (plan.get("template_confirmations") or {}).get("css_conflicts") or {}
+        unresolved = [c["id"] for c in conflicts
+                      if not isinstance(resolutions.get(c["id"]), dict)
+                      or resolutions[c["id"]].get("choice") not in ("base", "extra")
+                      or not str(resolutions[c["id"]].get("user_said") or "").strip()]
+        if unresolved:
+            detail = "; ".join("%s %s %s: style.css=%s, extra=%s" % (
+                c["id"], c["selector"], c["property"], c["base_value"], c["extra_value"])
+                for c in conflicts if c["id"] in unresolved)
+            raise PlanError("template CSS conflicts need user decisions before build: "
+                            + ", ".join(unresolved) + ". Show both values from template-report.md, "
+                            "ask the user which side to use, then run template-conflict <plan> "
+                            "--set C1=base|extra --user-said \"<actual reply>\". " + detail)
+        base_css_text, template_extra_text = apply_css_conflict_resolutions(
+            base_css_text, template_extra_text, conflicts, resolutions)
+        css_conflict_info = [
+            {"id": c["id"], "choice": resolutions[c["id"]]["choice"],
+             "user_said": resolutions[c["id"]]["user_said"],
+             "selector": c["selector"], "property": c["property"],
+             "scope": c["scope"], "base_value": c["base_value"],
+             "extra_value": c["extra_value"]}
+            for c in conflicts
+        ]
+        notes.append("template CSS conflicts resolved: "
+                     + ", ".join("%s=%s" % (c["id"], c["choice"]) for c in css_conflict_info))
+    if template_css_info is not None:
+        template_css_info.update({
+            "style_extra_file": str(template_extra_path) if template_extra_path and css_extra_choice == "keep" else None,
+            "style_extra_origin": tc.get("css_extra_origin", "file" if tc.get("css_extra_file") else "embedded"),
+            "embedded_style_sources": tc.get("embedded_style_sources", []),
+            "conflicts": css_conflict_info,
+        })
     existing_template_text = base_css_text + "\n" + template_extra_text
 
     extra_css = plan.get("extra_css") or plan.get("title_css")

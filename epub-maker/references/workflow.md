@@ -9,7 +9,7 @@
 - **源书**：要排版的中文 EPUB，或 TXT + 图片 + 字体散件。它提供本书的文字、图片、作者、卷号、简介、制作信息、脚注等真实信息。
 - **成品模板**：用户过去做好的同系列 EPUB。它提供版式、CSS、字体槽位、页面骨架、副封面排法。它只可参考结构和样式，**旧卷正文、封面、简介、制作信息、彩页不是新书内容**。
 
-仓库的 `templates/pages/tmp-*.xhtml` 是页面骨架，`templates/book/epub-template.epub` 是小型参考。先问是否用用户成品；没有时才用仓库参考或内置兜底，并说清差别。不要未经许可把用户的源书或模板复制进技能目录。
+`templates/pages/tmp-*.xhtml` 是页面骨架，`templates/book/epub-template.epub` 是完整的仓库参考模板。先问是否用用户成品；没有成品时流程照旧，页面布局优先参照仓库模板，导入它（`use-template`）即可，副封面/字体/页面取舍仍须确认；仓库模板和内置兜底仍有差别，不要冒充用户确定的视觉方案。不要未经许可把用户的源书或模板复制进技能目录。
 
 成品目录的一般形状：
 
@@ -24,7 +24,7 @@
 | `SectionNNN.xhtml` | 正文，从 `Section000` 开始 |
 | `Postscript.xhtml`、`Ebook.xhtml` | 后记、特典 |
 | `OEBPS/Styles/style.css` | 模板基准样式；无模板且确认兜底时是内置样式 |
-| `OEBPS/Styles/style-extra.css` | 可选；新增字体类及用户确认的新规则 |
+| `OEBPS/Styles/style-extra.css` | 可选；模板内嵌/额外 CSS、新增字体类及用户确认的新规则 |
 | `OEBPS/Images/` | 成品实际引用的图片；`note.png` 必带 |
 | `OEBPS/Fonts/` | 用户提供的字体；默认整份嵌入 |
 | `OEBPS/content.opf`、`toc.ncx` | 元数据/manifest/spine，以及 NCX 导航 |
@@ -114,15 +114,17 @@ python scripts/epub_restyle.py inspect-loose --title "大标题" --author "作�
 
 ## 5. 模板落地与副封面
 
-`use-template` 会在工作目录生成 `template-style.css`、模板额外样式副本 `template-style-extra.css`（若有）、复制模板字体、候选副封面与目录骨架，并写 `template-report.md`。读完报告，对比模板与源书。
+`use-template` 会在工作目录生成 `template-style.css`、模板额外样式副本 `template-style-extra.css`、复制模板字体、候选副封面与目录骨架，并写 `template-report.md`。它会扫描模板所有 XHTML，将其中的 `<style>` 块按源顺序提取合并到 `template-style-extra.css`，从生成的工作副本移除该块（原模板不动，行内 `style` 属性保留）。报告会标出来源、配色声明及潜在冲突。读完报告，对比模板与源书。
 
 - **副封面沿用**：用 `use-template ... --replace "旧字=新字"` 做可见文字的精确替换（可重复）。一个字符串被拆到多个 span 时整串替换可能不命中，先看候选输出；只改可见文字，CSS/标签/属性不动。把替换后的文字逐项让用户核对，然后 `template-title ... --value template --user-said "...实际回复..."`。
 - **自行排副封面**：用模板/内置 class 写完整 `title.xhtml`（如从 `templates/pages/tmp-title.xhtml` 开始），新样式放独立 `extra_css`，不要整段 inline style/`<style>`。确认文字和设计后 `template-title ... --value custom --user-said "..."`。自排不意味着可以编造画师或副标题。
 - **字体策略**：报告中的可用字体是复制来的；`.ttf/.otf/.woff/.woff2` 槽位见 [字体与图片](fonts.md)。用户明确选择后 `template-font ... --value "<决定>" --user-said "..."`。不自行替换、不用“看起来差不多”的字体重命名。
-- **模板 CSS 冲突/额外文件**：模板同时有基准与 `style-extra.css` 时必须问保留哪一些，再 `template-css`。`drop` 等选择有组合限制，读报错再问用户：例如去掉基准但留 extra 不能静默决定，需问是内置基准 + 模板 extra，还是两者都不用。实际产物只有一个 `style.css`（含导入时按规则合并/引导）及所需 `style-extra.css`，不要改坏模板原件。
+- **模板独立额外文件**：仅当模板同时有基准与独立 `style-extra.css` 时需要问整份保留哪一些，再 `template-css`。`drop` 等选择有组合限制，读报错再问用户：例如去掉基准但留 extra 不能静默决定，需问是内置基准 + 模板 extra，还是两者都不用。只有页内嵌 CSS 时不走这步，构建时自动进入额外 CSS。
+- **模板 CSS 冲突**：若报告列 `C1`、`C2`…，逐项把来源、选择器/属性、基础 `style.css` 值与额外 CSS 值给用户看，说明 `base` 保留基础值/移除生成 extra 的冲突声明，`extra` 相反。收到用户选择后 `template-conflict ... --set C1=extra --user-said "<原话>"`；仅当用户明确全部同边才用 `--all base|extra`。未记录时 build 拒绝，不能凭偏好填，也不能只删除整个样式文件。
+- 实际产物只有一个 `style.css`（含导入时按规则合并/引导）及所需 `style-extra.css`；冲突处理只改生成副本，不要改坏模板原件。静态检查不替代渲染检查，仍要确认最终视觉。
 - **目录形态**：`use-template` 保存模板目录结构和 class；计划正文生成后 build 重写条目文字与链接，不直接拿旧卷目录当成新卷目录。
 
-没有用户模板时可直接套页面骨架，但要检查副封面与字体是否已有、是否需要显示样式声明。仓库参考书只是起步，不是用户设计的全自动替代。
+没有用户模板时，无参考流程照旧：优先 `use-template` 导入仓库整书模板看页面布局、标题配色与目录结构，也可从页面骨架起步；副封面文字、模板字体策略、模板 CSS 保留方式等都要检查并确认。模板报错说缺少字体不等于该字可省略或可改名。仓库模板是排版起点，不能替代用户设计决定、完整内容核对与渲染验收。
 
 ## 6. 构建前自检
 
@@ -133,7 +135,7 @@ python scripts/epub_restyle.py inspect-loose --title "大标题" --author "作�
 - `illustrations` 是彩页、`dividers` 是隔页、正文 `items` 是内嵌图，没有错位或漏图。
 - `message` 中书名占位、分开的免责声明/提示行按源文本处理；不要擅改或虚构。图像链接若来自源正文，保持有效样式。
 - `fonts_dir` 有明显命名槽位；缺字体会有警告，要告知用户，不能声称模板效果已完整还原。缺字/缺字体不是改正文的理由。
-- 带 class span 无擅自删除；隔断符选择已记录；连续全角空格已解决或有确认；小标题回退有记录。
+- 带 class span 无擅自删除；隔断符选择已记录；连续全角空格已解决或有确认；小标题回退有记录；模板 CSS 冲突已按真实答复逐条记录。
 - 输出路径和文件名已经展示并确认；没有覆盖用户没有同意的已有文件。
 
 ## 7. 构建、验证与结果阅读
@@ -147,7 +149,7 @@ python scripts/epub_restyle.py verify .\work\book\plan.json
 
 重点看：
 
-- `build-report.json`：`blank_pages` / `blank_reasons` 是有意空白还是未完成；`packaged_images` 对 `unused_images`；`fonts`、`fonts_required_by_css`、`fonts_missing`、`font_warnings`；`font_subsetting` 警告；`style_extra`；`template_css` 决策；`notes`。
+- `build-report.json`：`blank_pages` / `blank_reasons` 是有意空白还是未完成；`packaged_images` 对 `unused_images`；`fonts`、`fonts_required_by_css`、`fonts_missing`、`font_warnings`；`font_subsetting` 警告；`style_extra`；`template_css` / `template_conflicts` 决策；`notes`。
 - `verify`：格式与状态、错误和非致命警告；任何错误都不可交付。非致命警告要人工判断是否可接受并向用户说明。特别是缺字体、回退生成标题、空页残留等。
 - 产物实际形态：zip 不应损坏，`mimetype` 第一项不压缩，OPF/NCX/页面引用都存在。视觉检查封面、副封面、目录、隔页、脚注、图文交接；纯解包成功不是视觉验收。
 

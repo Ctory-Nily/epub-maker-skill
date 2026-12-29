@@ -10,12 +10,12 @@ from .cleanup import cleanup_workdir
 
 def main(argv=None):
     raw_argv = list(sys.argv[1:] if argv is None else argv)
-    if raw_argv and raw_argv[0] in ("use-template", "template-title", "template-font", "template-css"):
+    if raw_argv and raw_argv[0] in ("use-template", "template-title", "template-font", "template-css", "template-conflict"):
         from .template import main as template_main
         return template_main(raw_argv)
     ap = argparse.ArgumentParser(
         description="epub-maker helper (Python stdlib only)",
-        epilog="template commands: use-template, template-title, template-font, template-css (see SKILL.md; pass --help after use-template works)",
+        epilog="template commands: use-template, template-title, template-font, template-css, template-conflict (see SKILL.md; pass --help after use-template works)",
     )
     sub = ap.add_subparsers(dest="cmd", required=True)
 

@@ -18,6 +18,7 @@ import xml.etree.ElementTree as ET
 from .common import PlanError, resolve_against
 from .confirm import display_title_unpadded
 from .source import Source, read_package
+from .styles import extract_style_blocks, find_css_conflicts
 
 
 def _write(path, obj):
@@ -78,6 +79,9 @@ def use_template(plan_path, template_epub, user_said=None, title_mode=None, font
     css_names = []
     extra_css_parts = []
     extra_css_names = []
+    embedded_parts = []
+    embedded_sources = []
+    pages_without_styles = {}
     for m in pkg["manifest"]:
         if m.get("media_type") == "text/css" or m["href"].lower().endswith(".css"):
             raw = src.read(m["href"]).decode("utf-8")
@@ -91,6 +95,20 @@ def use_template(plan_path, template_epub, user_said=None, title_mode=None, font
             else:
                 css_parts.append(raw)
                 css_names.append(m["href"])
+    # A template page (including title/contents, which some books omit from the
+    # spine) may carry its own CSS in a <style> block.  Collect every XHTML
+    # manifest item; only the generated title/contents pages are rewritten
+    # below, never the supplied EPUB.
+    for item in pkg.get("manifest", []):
+        page = item.get("path") or item.get("href")
+        if not page or page in pages_without_styles or not re.search(r"\.x?html?$", page, re.I):
+            continue
+        raw_page = src.read(page).decode("utf-8")
+        cleaned, style_blocks = extract_style_blocks(raw_page)
+        pages_without_styles[page] = cleaned
+        for number, css in enumerate(style_blocks, 1):
+            embedded_parts.append(css)
+            embedded_sources.append("%s <style#%d>" % (page, number))
     if not css_parts and extra_css_parts:
         # A lone style-extra.css has no style.css to import it: treat it as a
         # normal template stylesheet (documented compatibility branch).
@@ -98,7 +116,10 @@ def use_template(plan_path, template_epub, user_said=None, title_mode=None, font
         css_names, extra_css_names = extra_css_names, []
     if not css_parts:
         raise PlanError("template EPUB has no CSS")
-    template_extra_present = bool(extra_css_parts)
+    template_extra_present = bool(extra_css_parts or embedded_parts)
+    css_extra_requires_choice = bool(extra_css_parts)
+    css_extra_origin = ("+".join(k for k, v in (
+        ("file", bool(extra_css_parts)), ("embedded", bool(embedded_parts))) if v) or None)
     base_has_extra_import = template_extra_present and any(
         re.search(r"@import\b[^;]*style-extra\.css", raw, re.I) for raw in css_parts)
     base_css_path = Path(__file__).resolve().parent.parent.parent / "assets" / "style.css"
@@ -112,6 +133,18 @@ def use_template(plan_path, template_epub, user_said=None, title_mode=None, font
     combined_css = ("\n\n".join(
         "/* ==== template css source: %s ==== */\n%s" % (name, part.rstrip())
         for name, part in zip(css_names, css_parts)) + "\n")
+    extra_blocks = [
+        ("template extra css source: %s" % name, part.rstrip())
+        for name, part in zip(extra_css_names, extra_css_parts)
+    ] + [
+        ("template embedded css source: %s" % source, part.rstrip())
+        for source, part in zip(embedded_sources, embedded_parts)
+    ]
+    combined_extra = "\n\n".join("/* ==== %s ==== */\n%s" % item for item in extra_blocks)
+    if combined_extra:
+        combined_extra += "\n"
+    all_extra_sources = extra_css_names + embedded_sources
+    css_conflicts = find_css_conflicts(combined_css, combined_extra, css_names, all_extra_sources)
     css_already_in_base = len(css_parts) == 1 and css_core(combined_css) == css_core(base_css)
     css_file = wd / "template-style.css"
     css_extra_file = wd / "template-style-extra.css"
@@ -130,9 +163,7 @@ def use_template(plan_path, template_epub, user_said=None, title_mode=None, font
         if str(plan.get("extra_css") or "") in (str(css_file), str(css_file.resolve())):
             plan.pop("extra_css", None)
     if template_extra_present:
-        css_extra_file.write_text("\n\n".join(
-            "/* ==== template extra css source: %s ==== */\n%s" % (name, part.rstrip())
-            for name, part in zip(extra_css_names, extra_css_parts)) + "\n", encoding="utf-8")
+        css_extra_file.write_text(combined_extra, encoding="utf-8")
 
     font_dir = Path(resolve_against(plan.get("fonts_dir") or "fonts", wd))
     font_dir.mkdir(parents=True, exist_ok=True)
@@ -154,7 +185,9 @@ def use_template(plan_path, template_epub, user_said=None, title_mode=None, font
     new_title = display_title_unpadded(plan_naming) if (plan_naming.get("title") and plan_naming.get("volume")) else ((plan.get("metadata") or {}).get("title", "") or "")
     replaced = []
     if title_page:
-        raw = src.read(title_page).decode("utf-8")
+        raw = pages_without_styles.get(title_page)
+        if raw is None:
+            raw = extract_style_blocks(src.read(title_page).decode("utf-8"))[0]
         subs = [(old_title, new_title)] if old_title and new_title and old_title != new_title else []
         # Common case: only the volume marker changed (3 -> 4).
         om = re.search(r"(\d+)\s*$", old_title)
@@ -186,7 +219,9 @@ def use_template(plan_path, template_epub, user_said=None, title_mode=None, font
     contents_page = _pick_contents_page(pkg)
     contents_out = None
     if contents_page:
-        raw_contents = src.read(contents_page).decode("utf-8")
+        raw_contents = pages_without_styles.get(contents_page)
+        if raw_contents is None:
+            raw_contents = extract_style_blocks(src.read(contents_page).decode("utf-8"))[0]
         contents_out = wd / ("template-contents-" + Path(contents_page).name)
         contents_out.write_text(raw_contents, encoding="utf-8")
 
@@ -203,7 +238,12 @@ def use_template(plan_path, template_epub, user_said=None, title_mode=None, font
         "css_sources": css_names,
         "css_file": str(css_file.resolve()) if not css_already_in_base else None,
         "css_extra_file": str(css_extra_file.resolve()) if template_extra_present else None,
-        "css_extra_sources": extra_css_names,
+        "css_extra_sources": all_extra_sources,
+        "css_extra_file_sources": extra_css_names,
+        "embedded_style_sources": embedded_sources,
+        "css_extra_origin": css_extra_origin,
+        "css_extra_requires_choice": css_extra_requires_choice,
+        "css_conflicts": css_conflicts,
         "css_extra_imported_in_base": base_has_extra_import,
         "css_already_in_base": css_already_in_base,
         "fonts_copied": sorted(fonts),
@@ -215,6 +255,12 @@ def use_template(plan_path, template_epub, user_said=None, title_mode=None, font
         "font_policy": "ask_user",
         "template_publisher": md.get("publisher", "") or "",
     }
+    confirmations = plan.get("template_confirmations")
+    if isinstance(confirmations, dict):
+        # Conflict IDs and the set of extra sources are derived from this run.
+        confirmations.pop("css_conflicts", None)
+        if not css_extra_requires_choice:
+            confirmations.pop("css", None)
     if title_mode or font_policy or user_said:
         if not user_said:
             raise PlanError("--user-said is required with title/font decisions")
@@ -224,28 +270,80 @@ def use_template(plan_path, template_epub, user_said=None, title_mode=None, font
         if font_policy:
             state["font_policy"] = {"value": font_policy, "user_said": user_said}
     _write(plan_path, plan)
-    (wd / "template-report.md").write_text(
-        "# 模板卷复用报告\n\n"
-        f"- 模板：`{Path(template_epub).resolve()}`\n"
+    report = [
+        "# 模板卷复用报告", "",
+        f"- 模板：`{Path(template_epub).resolve()}`",
         f"- 模板 CSS：{', '.join(css_names) or '无'}"
-        + ("（与 skill 的基础 style.css 一致，成品沿用这份样式）\n" if css_already_in_base else "（按源文件顺序合并；成品只采用这份模板 CSS，不再叠加技能内置的 style.css；本书 extra_css 最后追加）\n")
-        +
-        f"- 带入字体：{', '.join(sorted(fonts)) or '无'}\n"
-        f"- 标题页模板：{title_page or '未找到；请自行制作 title.xhtml'}\n"
-        f"- 已做的候选文本替换：{replaced or '无（请人工检查标题文字）'}\n\n"
-        f"- 模板出版社（dc:publisher）：{md.get('publisher') or '模板未提供'}\n\n"
-        f"- 目录模板：{contents_page or '未找到；目录会用默认样式'}\n\n"
-        "**必须先向用户确认**：是否采用模板 title 页样式并只替换文字；模板 title 中的书名、卷号、副标题、英文名、作者名、插画师名等每一项都要和用户确认。"
-        "缺少某项文案时请询问用户，不得编造。字体必须由用户提供原字体文件，本技能不自动识别或选择字体。"
+        + ("（与 skill 的基础 style.css 一致，成品沿用这份样式）"
+           if css_already_in_base else
+           "（按源文件顺序合并；成品只采用这份模板 CSS，不再叠加技能内置的 style.css；本书 extra_css 最后追加）"),
+        f"- 带入字体：{', '.join(sorted(fonts)) or '无'}",
+        f"- 标题页模板：{title_page or '未找到；请自行制作 title.xhtml'}",
+        f"- 已做的候选文本替换：{replaced or '无（请人工检查标题文字）'}",
+        f"- 模板出版社（dc:publisher）：{md.get('publisher') or '模板未提供'}",
+        f"- 目录模板：{contents_page or '未找到；目录会用默认样式'}",
+    ]
+    if embedded_sources:
+        report += [
+            "- 已从模板页面提取内嵌 `<style>`：" + "、".join("`%s`" % s for s in embedded_sources),
+            "  这些 CSS 已合并到 `template-style-extra.css`（带来源注释），生成的 title/contents 副本不再含"
+            " `<style>`，行内 style 属性保留。原件不改，不是把整段多出的内容交给技能兜底。",
+        ]
+    if extra_css_parts:
+        report += ["- 模板原有的独立 `style-extra.css`：" + "、".join(extra_css_names)]
+    if not template_extra_present:
+        report += ["- 额外 CSS：模板没有内嵌 `<style>` 或独立 `style-extra.css`。"]
+    if css_extra_requires_choice:
+        report += [
+            "", "## 模板 CSS 保留方式（需确认）", "",
+            "模板同时提供基础样式与独立的 `style-extra.css`。向用户说明两份内容及保留/移除的影响，"
+            "用用户真实回复记录：`template-css <plan> --style keep|drop|builtin --extra keep|drop --user-said \"<原话>\"`。"
+            "内嵌 `<style>` 已经自动提取，不需单独运行这条保留方式确认。",
+        ]
+    report += ["", "## CSS 冲突（模板额外 CSS 对比 style.css）", ""]
+    if css_conflicts:
+        report += [
+            "发现以下已能静态判定的冲突。**必须先向用户逐项展示两边的值及影响，再按用户选择处理**；"
+            "可以在用户明确整批选择时记录全部，但不得替用户默认选边。未记录前 build 会拒绝。",
+            "",
+        ]
+        for conflict in css_conflicts:
+            report += [
+                f"- **{conflict['id']}** · 作用域 `{conflict['scope']}` · 选择器 `{conflict['selector']}` · "
+                f"属性 `{conflict['property']}`：style.css 为 `{conflict['base_value']}`；"
+                f"额外 CSS 为 `{conflict['extra_value']}`。",
+                "  - 额外来源：" + "、".join("`%s`" % s for s in conflict["extra_sources"])
+                + "；基础来源：" + "、".join("`%s`" % s for s in conflict["base_sources"]),
+            ]
+        report += [
+            "",
+            "记录用户真实回复：`template-conflict <plan> --set C1=base --set C2=extra --user-said \"<原话>\"`；"
+            "用户明确整批选同一边时可用 `--all base|extra`。`base` 保留模板 style.css 的值，"
+            "从生成的 style-extra 副本去掉冲突声明；`extra` 保留额外 CSS 的值，从生成的 style.css 副本去掉冲突声明。"
+            "只处理列出的同名属性声明，原件不改。",
+            "检测口径是相同条件作用域、相同完整选择器组合、相同属性且最终值不同；"
+            "简写覆盖、不同选择器间的特异性、选择器组局部重叠、行内样式等不可静态确定的层叠不在此列表。"
+            "报告只代表结构检查，不是完整 CSS 引擎。",
+        ]
+    else:
+        report += ["未发现上述口径的同名冲突。内嵌 CSS 按用户要求导入；build 时若同名冲突未记录仍会拒绝。"]
+    report += [
+        "", "## 其他必须确认的模板决定", "",
+        "**必须先向用户确认**：是否采用模板 title 页样式并只替换文字；模板 title 中的书名、卷号、副标题、"
+        "英文名、作者名、插画师名等每一项都要和用户确认。缺少某项文案时请询问用户，不得编造。"
+        "字体必须由用户提供原字体文件，本技能不自动识别或选择字体。"
         "build 前用 template-title / template-font 记录用户真实回复。"
-        "另须向用户确认 dc:publisher 是否沿用模板出版社相同的内容；确认后用 confirm <plan> publisher --user-said 记录。\n"
-        "标题文字若按字符拆在多个 span 中，自动整串替换不会命中；"
-        "请查看 `title.xhtml` 预览，用 `use-template --replace \"旧字=新字\"` 传精确替换（可重复），"
-        "再核对报告里的“已做的候选文本替换”。\n"
-        "本次只从模板带入 CSS、字体与结构化标题页；正文、简介、制作信息、图片、目录链接来自源书。\n"
-        "模板 CSS 按多文件合并、内部冲突后写覆盖前写；与技能内置 CSS 冲突时以模板为准。\n",
-        encoding="utf-8",
-    )
+        "另须向用户确认 dc:publisher 是否沿用模板出版社相同的内容；"
+        "确认后用 confirm <plan> publisher --user-said 记录。",
+        "",
+        "标题文字若按字符拆在多个 span 中，自动整串替换不会命中；请查看 `title.xhtml` 预览，"
+        "用 `use-template --replace \"旧字=新字\"` 传精确替换（可重复），再核对报告里的“已做的候选文本替换”。",
+        "",
+        "本次只从模板带入 CSS、字体与结构化标题页/目录骨架；正文、简介、制作信息、图片、目录链接来自源书。"
+        "模板 CSS 按源文件顺序合并，后写覆盖前写；`extra_css` 是本书新增规则，不等于模板额外 CSS。",
+        "",
+    ]
+    (wd / "template-report.md").write_text("\n".join(report), encoding="utf-8")
     print("TEMPLATE IMPORTED:", len(css_names), "css,", len(fonts), "fonts, title:", title_page)
     print("TEMPLATE REPORT:", wd / "template-report.md")
 
@@ -305,7 +403,7 @@ def record_template_css(plan_path, style_mode, extra_mode, user_said):
     p = Path(plan_path)
     plan = json.loads(p.read_text(encoding="utf-8"))
     tc = plan.get("template_clone") or {}
-    if not tc.get("css_extra_file"):
+    if not tc.get("css_extra_file") or not tc.get("css_extra_requires_choice", True):
         raise PlanError("this template has no separate style-extra.css to confirm")
     if style_mode not in ("keep", "drop", "builtin") or extra_mode not in ("keep", "drop"):
         raise PlanError("style must be keep/drop/builtin and extra must be keep or drop")
@@ -315,6 +413,52 @@ def record_template_css(plan_path, style_mode, extra_mode, user_said):
     state["css"] = {"style": style_mode, "extra": extra_mode, "user_said": user_said}
     _write(p, plan)
     print("TEMPLATE CSS CONFIRMED: style=%s extra=%s" % (style_mode, extra_mode))
+    return 0
+
+
+def record_template_conflicts(plan_path, assignments, all_choice, user_said):
+    """Record the user's per-conflict choice between template base and extra CSS."""
+    if not str(user_said or "").strip():
+        raise PlanError("需要 --user-said（用户实际回复）")
+    p = Path(plan_path)
+    plan = json.loads(p.read_text(encoding="utf-8"))
+    conflicts = ((plan.get("template_clone") or {}).get("css_conflicts") or [])
+    if not conflicts:
+        raise PlanError("this template has no recorded CSS conflicts to confirm")
+    by_id = {c["id"]: c for c in conflicts}
+    chosen = {}
+    if all_choice:
+        if assignments:
+            raise PlanError("use either --set C1=base|extra or --all base|extra, not both")
+        if all_choice not in ("base", "extra"):
+            raise PlanError("--all must be base or extra")
+        chosen = {cid: all_choice for cid in by_id}
+    for assignment in assignments or []:
+        if "=" not in assignment:
+            raise PlanError("--set must be C1=base or C1=extra")
+        cid, choice = assignment.split("=", 1)
+        if cid not in by_id:
+            raise PlanError("unknown CSS conflict %s (available: %s)" % (cid, ", ".join(by_id)))
+        if choice not in ("base", "extra"):
+            raise PlanError("choice for %s must be base or extra" % cid)
+        if cid in chosen and chosen[cid] != choice:
+            raise PlanError("conflicting choices for %s" % cid)
+        chosen[cid] = choice
+    if not chosen:
+        raise PlanError("no CSS conflict choice supplied; use --set C1=base|extra or --all base|extra")
+    state = plan.setdefault("template_confirmations", {})
+    recorded = state.get("css_conflicts")
+    if not isinstance(recorded, dict):
+        recorded = {}
+    for cid in sorted(chosen):
+        c = by_id[cid]
+        recorded[cid] = {
+            "choice": chosen[cid], "user_said": user_said,
+            "property": c["property"], "selector": c["selector"], "scope": c["scope"],
+        }
+    state["css_conflicts"] = recorded
+    _write(p, plan)
+    print("TEMPLATE CSS CONFLICTS CONFIRMED: " + ", ".join("%s=%s" % (cid, chosen[cid]) for cid in sorted(chosen)))
     return 0
 
 
@@ -339,6 +483,14 @@ def main(argv=None):
     p.add_argument("--extra", choices=("keep", "drop"), required=True)
     p.add_argument("--user-said", required=True)
     p.set_defaults(func=lambda a: record_template_css(a.plan, a.style, a.extra, a.user_said))
+    p = sub.add_parser("template-conflict", help="record the user's base/extra choice for detected CSS conflicts")
+    p.add_argument("plan")
+    p.add_argument("--set", dest="assignments", action="append", metavar="C1=base|extra",
+                   help="choose one side for a conflict (repeatable)")
+    p.add_argument("--all", dest="all_choice", choices=("base", "extra"),
+                   help="user explicitly chose the same side for every recorded conflict")
+    p.add_argument("--user-said", required=True)
+    p.set_defaults(func=lambda a: record_template_conflicts(a.plan, a.assignments, a.all_choice, a.user_said))
     args = ap.parse_args(argv)
     try:
         return args.func(args)

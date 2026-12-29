@@ -47,6 +47,45 @@ def load_restyle_module():
     return mod
 
 
+def check_css_conflict_parser():
+    print("\n=== embedded CSS parser ===")
+    scripts = str(ROOT / "scripts")
+    if scripts not in sys.path:
+        sys.path.insert(0, scripts)
+    from epubmaker import styles
+
+    base = (
+        ':root { --accent: blue; }\n'
+        '@media screen { .x { color: #112233; font-weight: bold !important; } }\n'
+        '.a, .b { margin-top: 1em; }\n'
+    )
+    extra = (
+        ':root { --accent: green; }\n'
+        '@media screen { .x { color: #445566; font-weight: bold !important; } }\n'
+        '.b, .a { margin-top: 2em; }\n'
+    )
+    conflicts = styles.find_css_conflicts(base, extra, ["style.css"], ["title.xhtml"])
+    assert [(c["property"], c["base_value"], c["extra_value"]) for c in conflicts] == [
+        ("margin-top", "1em", "2em"),
+        ("--accent", "blue", "green"),
+        ("color", "#112233", "#445566"),
+    ], conflicts
+    assert all(c["scope"] == "@media screen" for c in conflicts if c["property"] == "color")
+    base_out, extra_out = styles.apply_css_conflict_resolutions(
+        base, extra, conflicts, {"C1": {"choice": "base"}, "C2": {"choice": "base"}, "C3": {"choice": "extra"}}
+    )
+    assert "--accent: blue" in base_out and "--accent: green" not in extra_out
+    assert "color: #112233" not in base_out and "color: #445566" in extra_out
+    assert "margin-top: 1em" in base_out and "margin-top: 2em" not in base_out
+    assert "font-weight: bold !important" in base_out and "font-weight: bold !important" in extra_out
+    cleaned, blocks = styles.extract_style_blocks(
+        '<html><head><style><![CDATA[.a { color: red; }]]></style></head>'
+        '<body><p style="color: blue;">文</p></body></html>'
+    )
+    assert blocks == [".a { color: red; }"] and "<style" not in cleaned and 'style="color: blue;"' in cleaned
+    print("CSS CONFLICT PARSER TEST: PASS")
+
+
 def check_name_patterns():
     print("\n=== filename patterns ===")
     mod = load_restyle_module()
@@ -733,15 +772,19 @@ def test_loose_mode():
     print("LOOSE MODE TEST: PASS")
 
 
-def make_template_clone_epub(path):
+def make_template_clone_epub(path, title_style=None):
     """A finished-volume stand-in with two CSS files, split-span TOC entries and a title shell."""
     base = RUN / "template-clone-base.epub"
     make_source_epub(base)
     with zipfile.ZipFile(base) as z:
         files = {n: z.read(n) for n in z.namelist()}
-        files["OEBPS/Text/title.xhtml"] = doc(
-        '<div class="title-shell"><p class="tilh old-title title1">测试之书</p>'
-        '<p class="tilh new-title title2">作者甲</p></div>').encode("utf-8")
+        title_doc = doc(
+            '<div class="title-shell"><p class="tilh old-title title1">测试之书</p>'
+            '<p class="tilh new-title title2">作者甲</p></div>')
+        if title_style:
+            title_doc = title_doc.replace(
+                "</head>", '  <style type="text/css">\n' + title_style + "\n  </style>\n</head>")
+        files["OEBPS/Text/title.xhtml"] = title_doc.encode("utf-8")
         files["OEBPS/Text/contents.xhtml"] = doc(
             '<div class="bold illus1" style="margin: 0;">'
             '<p class="contents"><b>Contents</b></p>'
@@ -774,7 +817,7 @@ def test_template_clone_mode():
     shutil.copytree(source_plan_dir, out)
     plan_path = out / "plan.json"
     template = RUN / "finished-volume-template.epub"
-    make_template_clone_epub(template)
+    make_template_clone_epub(template, title_style=".embedded-title-only { color: #224466; }")
     r = run("use-template", plan_path, template)
     assert r.returncode == 0, r.stderr
     plan = json.loads(plan_path.read_text(encoding="utf-8"))
@@ -788,10 +831,16 @@ def test_template_clone_mode():
     plan_path.write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
     tc = plan["template_clone"]
     assert tc["css_sources"] == ["OEBPS/Styles/ref-a.css", "OEBPS/Styles/ref-b.css"], tc
+    assert tc["css_extra_origin"] == "embedded" and not tc["css_extra_requires_choice"], tc
+    assert tc["embedded_style_sources"] == ["OEBPS/Text/title.xhtml <style#1>"], tc
     assert Path(tc["css_file"]).name == "template-style.css" and Path(tc["css_file"]).is_file()
     assert tc["contents_xhtml"] and Path(tc["contents_xhtml"]).is_file()
     assert tc["title_source"] == "OEBPS/Text/title.xhtml"
     assert Path(plan["title_xhtml"]).name == "template-title-title.xhtml"
+    title_candidate = Path(plan["title_xhtml"]).read_text(encoding="utf-8")
+    assert "<style" not in title_candidate.lower() and "embedded-title-only" not in title_candidate
+    assert "embedded-title-only" in (out / "template-style-extra.css").read_text(encoding="utf-8")
+    assert "template CSS conflicts" not in (out / "template-report.md").read_text(encoding="utf-8").split("## CSS 冲突")[1].split("## 其他")[0]
     # use-template must not put the imported template CSS into per-book extra_css.
     assert str(plan.get("extra_css") or "") != str(tc["css_file"])
     r = run("template-title", plan_path, "--value", "template",
@@ -810,6 +859,10 @@ def test_template_clone_mode():
     assert len(proof["sha256"]) == 64 and proof["size"] == built.stat().st_size
     assert (out / ".epub-maker-workdir.json").is_file()
     with zipfile.ZipFile(built) as z:
+        built_title = z.read("OEBPS/Text/title.xhtml").decode("utf-8")
+        assert "<style" not in built_title.lower()
+        assert ".embedded-title-only { color: #224466; }" in z.read("OEBPS/Styles/style-extra.css").decode("utf-8")
+        assert 'style="letter-spacing: 2px;"' in z.read("OEBPS/Text/contents.xhtml").decode("utf-8")
         contents = z.read("OEBPS/Text/contents.xhtml").decode("utf-8")
         assert 'class="mulu"' in contents and 'class="no-d keep-me"' in contents
         assert 'style="letter-spacing: 2px;"' in contents
@@ -857,6 +910,73 @@ def test_template_clone_mode():
     assert r.returncode == 0 and "CLEANED:" in r.stdout, r.stderr
     assert not out.exists() and built.exists(), "cleanup must remove only the work directory"
     print("TEMPLATE CLONE MODE TEST: PASS")
+
+
+def test_template_style_conflicts():
+    print("\n=== template embedded CSS conflicts ===")
+    source_plan_dir = RUN / "epub"
+    out = RUN / "template-conflicts"
+    shutil.copytree(source_plan_dir, out)
+    plan_path = out / "plan.json"
+    template = RUN / "conflict-template.epub"
+    make_template_clone_epub(template, title_style=".tpl-only { color: #445566; }")
+    r = run("use-template", plan_path, template)
+    assert r.returncode == 0, r.stderr
+    plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    tc = plan["template_clone"]
+    assert tc["css_extra_origin"] == "embedded", tc
+    assert [c["id"] for c in tc["css_conflicts"]] == ["C1"], tc
+    conflict = tc["css_conflicts"][0]
+    assert conflict["selector"] == ".tpl-only" and conflict["property"] == "color", conflict
+    assert conflict["base_value"] == "#112233" and conflict["extra_value"] == "#445566", conflict
+    report = (out / "template-report.md").read_text(encoding="utf-8")
+    assert "**C1**" in report and "#112233" in report and "#445566" in report
+    assert "template-conflict" in report and "template-css" not in report.split("## CSS 冲突")[1].split("## 其他")[0]
+    fonts = out / "fonts"
+    chars = fixture_font_chars(template)
+    for font in fonts.glob("*.ttf"):
+        make_tiny_ttf(font, chars)
+    plan["fonts_dir"] = str(fonts)
+    plan_path.write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
+    r = run("name", plan_path, "--dir", RUN / "diff-conflict-delivered")
+    assert r.returncode == 0 and "FILENAME:" in r.stdout, r.stderr
+    r = run("name", plan_path, "--user-said", USER_REPLY)
+    assert r.returncode == 0 and "OUTPUT CONFIRMED" in r.stdout, r.stderr
+    for cmd, reply in (("template-title", "沿用模板标题版式并替换字段。"), ("template-font", "使用我提供的字体。")):
+        r = run(cmd, plan_path, "--value", "template", "--user-said", reply)
+        assert r.returncode == 0, r.stderr
+    r = run("build", plan_path)
+    assert r.returncode != 0 and "template CSS conflicts need user decisions" in r.stderr, (r.stdout, r.stderr)
+    r = run("template-conflict", plan_path, "--set", "C1=extra", "--user-said", "")
+    assert r.returncode != 0 and "用户实际回复" in r.stderr, (r.stdout, r.stderr)
+    r = run("template-conflict", plan_path, "--set", "C1=extra", "--user-said", "冲突的 .tpl-only 颜色采用额外 CSS 的橙色值。")
+    assert r.returncode == 0 and "C1=extra" in r.stdout, r.stderr
+    r = run("build", plan_path)
+    assert r.returncode == 0 and "BUILD OK" in r.stdout, r.stderr
+    r = run("verify", plan_path)
+    assert r.returncode == 0 and "VERIFY: PASS" in r.stdout, r.stderr
+    built = Path(json.loads(plan_path.read_text(encoding="utf-8"))["output"])
+    with zipfile.ZipFile(built) as z:
+        base_css = z.read("OEBPS/Styles/style.css").decode("utf-8")
+        extra_css = z.read("OEBPS/Styles/style-extra.css").decode("utf-8")
+        assert "#112233" not in base_css, "the overridden base declaration must be removed from the copy"
+        assert ".tpl-only { color: #445566; }" in extra_css and "#112233" not in extra_css
+        assert ".tpl-only { font-style: italic; }" in base_css
+        assert "embedded-title" not in z.read("OEBPS/Text/title.xhtml").decode("utf-8")
+    # The inverse choice removes the extra declaration and preserves the base value.
+    r = run("template-conflict", plan_path, "--set", "C1=base", "--user-said", "算了，冲突的 .tpl-only 颜色采用模板基础 CSS 的深色值。")
+    assert r.returncode == 0 and "C1=base" in r.stdout, r.stderr
+    r = run("build", plan_path)
+    assert r.returncode == 0 and "BUILD OK" in r.stdout, r.stderr
+    built = Path(json.loads(plan_path.read_text(encoding="utf-8"))["output"])
+    with zipfile.ZipFile(built) as z:
+        base_css = z.read("OEBPS/Styles/style.css").decode("utf-8")
+        extra_css = z.read("OEBPS/Styles/style-extra.css").decode("utf-8")
+        assert ".tpl-only { color: #112233; }" in base_css
+        assert "#445566" not in base_css and "#445566" not in extra_css
+        assert ".tpl-only { font-style: italic; }" in base_css
+        assert ".embedded-title-only" not in base_css
+    print("TEMPLATE EMBEDDED CSS CONFLICT TEST: PASS")
 
 
 def test_illustrated_contents_lead():
@@ -1032,10 +1152,12 @@ def check_v13_section_indent():
 
 if __name__ == "__main__":
     check_name_patterns()
+    check_css_conflict_parser()
     check_v10_formatting_and_gate()
     check_v13_section_indent()
     test_epub_mode()
     test_illustrated_contents_lead()
     test_loose_mode()
     test_template_clone_mode()
+    test_template_style_conflicts()
     print("\nALL SMOKE TESTS PASSED (artifacts in %s)" % RUN)

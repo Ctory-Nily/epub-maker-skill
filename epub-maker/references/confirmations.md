@@ -69,7 +69,8 @@ python scripts/epub_restyle.py confirm-separator .\work\book\plan.json biaoti1 -
 
 - **副封面文字**：按模板原有可见字段逐项给用户看。保留版式只换文字时确认每个字段的新值，特别是画师、副标题、英文圈名没有对应信息时不能编造。用户在模板报告基础上回复后，记录 `template-title`；若同时通过 `use-template --replace` 更新，应展示替换后的副封面核对。
 - **模板字体策略**：读完 `template-report.md`，说明模板复制了哪些槽位、缺哪些、用户提供哪些原字体。不要替用户选或把某字体改名冒充槽位。确认后用 `template-font`。
-- **模板 CSS**：仅当模板同时提供 `style.css` 与 `style-extra.css` 需要专门选择。把两个文件/规则差异和默认保留基准的后果说清，用户答复后 `template-css <plan> --style keep|drop|builtin --extra keep|drop --user-said "<原话>"`。组合 `drop + keep` 会要求再选内置基准+模板 extra 或两者都不留，不能绕过询问直接构建。
+- **模板 CSS（独立文件）**：仅当模板同时提供基础 `style.css` 与独立 `style-extra.css` 需要整份保留选择。把两个文件/规则差异和默认保留基准的后果说清，用户答复后 `template-css <plan> --style keep|drop|builtin --extra keep|drop --user-said "<原话>"`。组合 `drop + keep` 会要求再选内置基准+模板 extra 或两者都不留，不能绕过询问直接构建。模板 XHTML 的 `<style>` 块提取到额外 CSS 是默认导入动作，不属于这份整文件选择的提问；必要时仍告诉用户看到了哪些样式。
+- **模板 CSS 冲突**：若内嵌/额外 CSS 与基础 CSS 同作用域、同完整选择器、同名属性的最终值不同，先展示报告 `C1`、`C2`…的双方来源和值。用户逐条选择后运行 `template-conflict <plan> --set C1=base|extra --user-said "<原话>"`，或用户明确同一处理时 `--all base|extra`。`base` 保留基础、从生成 extra 副本移除冲突声明；`extra` 反之。不能用 `template-title`/`template-font` 的真实回复代替 CSS 选择；未确认 build 拒绝。汇报静态检查的局限，交付前看最终版式。
 
 这些模板确认写入 `template_confirmations`，不要尝试用 `confirm` 的常规主题代替。
 

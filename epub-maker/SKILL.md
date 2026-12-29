@@ -20,8 +20,8 @@ description: 把中文 EPUB，或 TXT + 图片 + 字体散件，按用户自制�
 | `scripts/epub_restyle.py` | 唯一命令行入口 |
 | `scripts/epubmaker/` | 检查、确认、模板、渲染、构建、验证、清理模块 |
 | `templates/pages/tmp-*.xhtml` | 可编辑页面骨架，不是书稿内容 |
-| `templates/book/epub-template.epub` | 没有其他成品参考时可用的最小整书参考 |
-| `assets/style.css` | 仅在确认使用内置样式时采用的兜底 CSS |
+| `templates/book/epub-template.epub` | 用户没有自制成品时优先参照的仓库整书模板；自带页面结构、基础 CSS 与副封面配色 |
+| `assets/style.css` | 仅在确认使用内置样式时采用的兜底 CSS；不提供已移除的 `tco0`–`tco6`、`box1`–`box4`、`upper` |
 | `assets/Images/note.png` | 每本成品必带的注释图标；不改名、不重绘、不改字节 |
 | `config/symbol-rules.json` | 用户可维护的异常符号处理清单 |
 | `tests/test_smoke.py` | 合成书稿回归测试；不访问网络 |
@@ -92,9 +92,9 @@ python scripts/epub_restyle.py use-template .\work\book\plan.json .\成品参考
 
 - **副封面**：沿用模板的版式与逐项文字替换，还是另做？先读模板报告，把可见文字、标签结构和保留/替换的字段列给用户。用户确认后记录 `title_mode`，用 `template-title`；采用模板文字时用 `use-template ... --replace "旧字=新字"`（可重复）只改可见文字，不改 CSS/类名/结构。整份替换的副封面放在 `title_xhtml`。
 - **模板字体策略**：哪些字体沿用、没有对应字形时怎么做。`template-font` 记录用户选择。不得自己换字体重命名、猜槽位或在正文中删字凑字形。
-- **模板 CSS**：报告会列出模板的样式文件。只要模板同时有 `style.css` 与 `style-extra.css`，先问保留哪些，再用 `template-css` 记录 `--style keep|drop|builtin --extra keep|drop`。不能静默拒绝或塞进兜底样式。
+- **模板 CSS**：报告会列出模板的基础样式、页面内嵌 `<style>` 和既有 `style-extra.css`。`use-template` 会自动把模板 XHTML 里的 `<style>` 块按来源合并到工作目录的 `template-style-extra.css`，从生成的副封面/目录工作副本去掉该块，原模板不改，行内 `style` 属性保留。内嵌内容属于模板额外 CSS，构建时进入成品 `style-extra.css`，不需要另外运行 `template-css` 询问保留方式。若内嵌/额外 CSS 与基础 `style.css` 的同一作用域、同一完整选择器、同名属性的最终值冲突，报告会列 `C1`、`C2`…及两边数值；必须先给用户看两边值、作用的元素与保留影响，按真实回复用 `template-conflict ... --set C1=base|extra --user-said "..."`（或用户明确整批同边时 `--all base|extra`）记录，未解决前 `build` 拒绝。`base` 保留基础值、移除生成 extra 副本里的冲突声明；`extra` 保留额外值、移除生成基础副本里的冲突声明。若模板还提供独立的 `style-extra.css`，按报告先用 `template-css` 记录 `--style keep|drop|builtin --extra keep|drop`；不能静默拒绝或塞进兜底样式。
 
-记录命令的准确参数看 `python scripts/epub_restyle.py <子命令> --help` 和 [模板](references/template.md)。模板内置参考只是骨架；若没有用户成品，明确说明将使用仓库参考/内置兜底，并让用户确认副封面和字体安排。画面与文字字段的核对不能省。
+记录命令的准确参数看 `python scripts/epub_restyle.py <子命令> --help` 和 [模板](references/template.md)。没有用户成品时，无参考制作流程照旧，不跳过检查、确认、构建和验收；页面布局优先参照仓库自带的 `templates/book/epub-template.epub`，用 `use-template` 导入这份参考即可。它是排版参考，不是新书内容的来源，仍须让用户确认副封面和字体安排，画面与文字字段的核对不能省。
 
 **副封面不是可选装饰。** 缺了就要做：可以用 `templates/pages/tmp-title.xhtml`、模板报告的真实书名/作者/卷号，自行排版但必须经用户确认文字字段。不能留旧卷字，也不能只有空白 `title.xhtml`。
 
@@ -146,7 +146,7 @@ python scripts/epub_restyle.py verify .\work\book\plan.json
 ## 常见变更
 
 - 只改副封面、简介排版或某页外观：改对应计划/标题 XHTML/追加 CSS，重新 `build` 和 `verify`；正文文字和已有链接不动。
-- 新样式放独立的 `extra_css`，构建后写入 `style-extra.css`，不要复制整份模板进去。模板 CSS 是基础，内置兜底不是默认叠加。
+- 新样式放独立的 `extra_css`，构建后追加写入 `style-extra.css`，不要复制整份模板进去。模板页面里的内嵌 `<style>` 已自动提取到生成的 `template-style-extra.css`；模板 CSS 选择冲突按 `template-conflict` 记下的用户决定处理。模板 CSS 是基础，内置兜底不是默认叠加。
 - 修改某个带 class 的 span、把某类段落当隔断符、引入模板未提供的字体或删源脚注，都是需要先解释并取得确认的决定，不是顺手清理。
 - 需求超出只读/不改文字范围（翻译、加新注释、润色、改变叙述内容）时说明这超出技能边界，不用样式操作代替书稿改写。
 

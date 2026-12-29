@@ -1,6 +1,6 @@
 # 模板与成品结构
 
-模板是你过去的**成品卷**，用它决定这本书怎样呈现。新书的源文、图片和元数据仍来自新书；不要沿用旧卷的文字内容。没有用户成品时，页面骨架在 `templates/pages/tmp-*.xhtml`，最小整书参考在 `templates/book/epub-template.epub`；它们帮助你起步，但不等于已经替用户做了字体、副封面或设计决定。
+模板是你过去的**成品卷**，用它决定这本书怎样呈现。新书的源文、图片和元数据仍来自新书；不要沿用旧卷的文字内容。没有用户成品时，整套流程照旧，页面布局优先参照仓库的整书模板 `templates/book/epub-template.epub`，用 `use-template` 导入即可；`templates/pages/tmp-*.xhtml` 是逐页骨架。仓库模板不是新书内容的来源，也不等于已经替用户做了字体、副封面文字或页面取舍决定。
 
 ## 成品目录与书脊
 
@@ -11,7 +11,7 @@ OEBPS/
   content.opf                     元数据、manifest、spine（EPUB2 风格）
   toc.ncx                          层级/顺序目录
   Styles/style.css                选定的基础版式
-  Styles/style-extra.css          可选；模板 extra 与本次新规则
+  Styles/style-extra.css          可选；模板独立 extra、页内嵌 CSS 与本次新规则
   Fonts/                          用户提供的字体
   Images/                         成品实际引用的图片；必带 note.png
   Text/cover.xhtml                封面图页
@@ -41,10 +41,10 @@ python scripts/epub_restyle.py use-template .\work\book\plan.json .\用户成品
 它在工作目录里写：
 
 - `template-style.css`：模板多个基础 CSS 按引用顺序合并的副本；若与内置 `assets/style.css` 实质相同，报告会说明采用内置基准；不要把整份再塞进 `extra_css`。
-- `template-style-extra.css`：模板有单独 `style-extra.css` 时的副本。基准与 extra 共存时，必须让用户决定保留方式，再用 `template-css`。
+- `template-style-extra.css`：模板附带的额外 CSS。它会收集模板 XHTML 页面里的 `<style>` 块（按页面与块出现顺序），也包含模板独立的 `style-extra.css`（若有）。仅有内嵌 CSS 时不需要整份保留取舍；若模板另有独立 `style-extra.css` 与基础 `style.css` 共存，必须让用户决定整份保留方式，再用 `template-css`。报告和 `template_clone.css_extra_origin(s)` 会说明来源。
 - 从模板复制到 `fonts_dir` 的字体文件。它们只是模板带出的候选；用户仍需提供/确认本卷要用的原字体，不能用不匹配的字形瞒着做。
-- `template-title-…xhtml`：候选副封面，结构/class/样式都保留，只做已允许的候选文字替换或你传入的 `--replace`。把它逐项给用户核对后定稿，它才是新书的 `title_xhtml`。
-- `template-contents-…xhtml`：目录结构的副本，供 build 沿用标签/样式并重写新书条目。旧卷章名与链接不会当新书内容保留。
+- `template-title-…xhtml`：候选副封面，结构/class/行内样式都保留，只做已允许的候选文字替换或你传入的 `--replace`。原页的 `<style>` 块已提取到 `template-style-extra.css`，并从这份生成副本移除（原模板不动），所以定稿后样式仍在最终 extra 中，不要手动再复制一遍。把它逐项给用户核对后定稿，它才是新书的 `title_xhtml`。
+- `template-contents-…xhtml`：目录结构的副本，供 build 沿用标签/样式并重写新书条目。同样会提取并移除副本中的 `<style>` 块。旧卷章名与链接不会当新书内容保留。
 - `template-report.md`：来源、CSS、字体、标题字段替换、模板出版社等总览。先看它再问。
 
 `use-template` 只带入版式、候选副封面/目录结构与字体文件，**不会**把模板旧正文、简介、制作信息、封面或彩页当新书内容。用户给了多模板/旧卷分卷不统一时，先确认以哪一版为准，不混搭类名和字体而破坏视觉。
@@ -54,7 +54,7 @@ python scripts/epub_restyle.py use-template .\work\book\plan.json .\用户成品
 模板副封面常包含多行书名、副标题、卷号、作者、英文名、插画/画师名。核对真实成品图中每个可见字段：与新书相同的保留；需要换的逐项替换；模板有但新书没有对应信息时不编造，问用户是删除/保留还是不采用该设计。
 
 - 采用结构只换字：`use-template ... --replace "旧字=新字"`（可重复），仅替换可见文字节点，标签、class、属性与 CSS 不动。被拆成多个 span 的整串可能不命中，看候选和 `title_replacements`，用精确文本操作并检查。
-- 自行排版：在完整 XHTML 文件设置 `title_xhtml`。以 `templates/pages/tmp-title.xhtml` 为起点也可以；新增 class/字体/尺寸写到单独 `extra_css`，没有模板时不要在 title 中写 inline `style` 或 `<style>` 块（build 会拒绝）。有模板时 build 放宽这个限制为沿用原页，但新排版仍应优先自定义 class，避免把样式散落页面。
+- 自行排版：在完整 XHTML 文件设置 `title_xhtml`。以 `templates/pages/tmp-title.xhtml` 为起点也可以；新增 class/字体/尺寸写到单独 `extra_css`，没有模板时不要在 title 中写 inline `style` 或 `<style>` 块（build 会拒绝）。有模板时 build 放宽这个限制为沿用原页，但模板页里的 `<style>` 由导入流程提取；自己新写样式仍应放 `extra_css`，避免把样式散落页面。
 - 确认后记录：
 
 ```powershell
@@ -84,7 +84,7 @@ python scripts/epub_restyle.py template-font .\work\book\plan.json --value "<用
 
 ### 模板 CSS 冲突与新增规则
 
-`use-template` 已复制基础样式和模板有提供的 extra。只有模板确实同时有这两部分时才必须运行 `template-css`，用户事先看到差异并按以下字段选择：
+`use-template` 已复制基础样式，并把模板独立 `style-extra.css` 与所有 XHTML 的 `<style>` 提取到 `template-style-extra.css`。只有模板另带独立 `style-extra.css`、且基础样式也同时保留时，才需要运行 `template-css` 选整份保留方式；用户事先看到差异并按以下字段选择：
 
 ```powershell
 python scripts/epub_restyle.py template-css .\work\book\plan.json --style keep --extra keep --user-said "<用户实际决定>"
@@ -92,9 +92,23 @@ python scripts/epub_restyle.py template-css .\work\book\plan.json --style keep -
 
 - `--style keep` 保留模板基础；`drop` 或 `builtin` 改用内置基准。`--extra keep` 保留模板 `style-extra.css`；`drop` 不用。
 - `drop + keep` 不允许静默通过：须再问是“内置基准 + 模板 extra”还是两份模板 CSS 都不用；没有用户决定，build 拒绝。
-- 正常保留的基准是唯一基础，不把内置 `assets/style.css` 再叠到模板上；模板多份 CSS 按源顺序合并，一般后写者生效。只有明确选了内置时才用兜底。最后追加本次 `extra_css`。
-- 新增字体类/局部规则在成品集中为 `style-extra.css`，基础 `style.css` 顶部用 `@import url("style-extra.css");` 引入（需 import 时位于普通规则前）。合并真正重复的规则可跳过，不重复贴一大份模板。
+- 正常保留的基准是唯一基础，不把内置 `assets/style.css` 再叠到模板上；模板多份基础 CSS 按源顺序合并。只有明确选了内置时才用兜底。最后把本次 `extra_css` 追加在模板额外 CSS 之后。
+- 新增字体类/局部规则在成品集中为 `style-extra.css`，基础 `style.css` 顶部用 `@import url("style-extra.css");` 引入（需 import 时位于普通规则前）。模板内嵌 `<style>` 已去重/去空白提取为额外 CSS。合并真正重复的规则可跳过，不重复贴一大份模板。
 - 可选附加资源如 `item.png` 的保留与用途由 `extra_images` 确认；模板未实际引用到的装饰不能光看 CSS 猜测就带入。
+
+#### 基础 CSS 与额外 CSS 冲突
+
+`use-template` / `template-report.md` 会保守比较模板基础 `style.css` 与模板自身的额外 CSS（内嵌 `<style>`、独立 `style-extra.css`）。同一作用域、同一完整选择器、同名 CSS 属性在两边有不同的最终值时，报告列为 `C1`、`C2`…，同时给出来源、选择器、属性和两边值。先逐项展示，**先问用户**；用户明确选择后记录：
+
+```powershell
+python scripts/epub_restyle.py template-conflict .\work\book\plan.json --set C1=extra --user-said "<用户原话>"
+# 只有用户明确说全部冲突同边处理时，才可用 --all base 或 --all extra
+python scripts/epub_restyle.py template-conflict .\work\book\plan.json --all base --user-said "<用户原话>"
+```
+
+- `base`：保留模板基础值；从生成的额外 CSS 副本移除冲突声明。`extra`：保留额外 CSS 的值；从生成的基础 CSS 副本移除冲突声明。只处理报告冲突的那一条声明，不删整份 CSS，不改原模板；两份规则的其他非冲突声明照常保留。
+- `build` 在存在已列出且未记录的冲突时拒绝。未列入的规则不一定是兼容的；脚本只比较导入时模板自带的 CSS，不理解 CSS 变量继承、简写属性、选择器特异度/源顺序整体级联、媒体查询合并或行内样式优先级，也不代表之后手写 `extra_css` 与模板的兼容性，交付前仍须逐项检查模板报告与成品渲染。不要承诺自动解决所有 CSS 冲突。
+- 冲突属于模板 CSS；若用户尚未确认模板 CSS 保留方式，先完成 `template-css`；无独立 extra 的纯内嵌模板不触发它。
 
 ## 页面类型与 class
 
@@ -131,16 +145,16 @@ python scripts/epub_restyle.py template-css .\work\book\plan.json --style keep -
 - 引用编号可递增，`id` 唯一；同一注多处引用时 `id` 不能重复，回链指向第一次引用。aside 的定义 id 对应 ref 的 href。注文原样保留，不翻译/补写/改写编号含义。
 - 源书没有脚注时不因模板有样式而添加；源有孤立或损坏注时报告具体位置问用户。模板 icon `assets/Images/note.png` 每本固定原样进成品，即使不使用 ref。
 
-### 内置 CSS 的可用类
+### 可用类、模板配色与已移除的兜底类
 
-先把模板 CSS 当事实来源；没模板、或经确认使用内置 `assets/style.css` 时可从中选类。不要用未打包的背景图片类导致断链。常见：
+先把实际使用的模板 CSS 当事实来源；没模板、或经确认使用内置 `assets/style.css` 时才从其中选类。不要引用未定义或缺资源的类。内置兜底已经移除 `.tco0`–`.tco6`、`.box1`–`.box4`、`.upper`，不要把它们当作兜底可用类。仓库整书模板的副封面把配色写在页内 `<style>` 中：`.tco1` 白字带棕影、`.tco2` 橙、`.tco3` 蓝；导入时自动提取到额外 CSS。这些是仓库模板的配色，不是内置兜底的新类。
+
+内置兜底常见可用类：
 
 - 对齐/通用：`.illus1`、`.center`、`.right`、`.left`、`.bold`、`.stress`、`.no-d`、`.em04`…`.em30`（字号）、`.fr`/`.fl`（浮动）、`.vt`/`.vb`/`.vm`（垂直对齐）、`.lh`/`.lh1`/`.lh2`（行高）、`.rotate1`/`.rotate2`。
 - 字体：`.tilh`；`.title1`…映射 `title1.ttf`…；`.illus1`…映射 `illus1.ttf`…；样式无对应字体定义时 build 会尝试为提供的槽位加字体类，但仍需字体真存在。不要凭空造一个名字让全部字变默认。
-- 配色：`.tco0` 黑、`.tco1` 黄、`.tco2` 粉、`.tco3` 青、`.tco4` 黄+浅光、`.tco5` 白+青影、`.tco6` 白+黑影。具体色值以当前 CSS 为准。
-- 装饰：`.box1` 黑圆白字、`.box2` 白底黑框、`.box3` 大黑圆、`.box4` 白底黑框圆。若背景图未打包（例如原模板本来没带），不用这些会缺资源的类。
 
-副封面可以先从简：页面保留正确 CSS 链接（`../Styles/style.css`），用已有 class 排书名/作者/卷号，把新规则如 `.title-page { margin-top: 18%; }` 等写独立 `extra_css`。基础骨架见 `templates/pages/tmp-title.xhtml`。不要为了漂亮改源书文字、擅自把旧卷作者/插画师留在新卷上，或引入缺失的背景图片。
+副封面可以先从简：页面保留正确 CSS 链接（`../Styles/style.css`），用已有 class 排书名/作者/卷号，把新规则如 `.title-page { margin-top: 18%; }` 等写独立 `extra_css`。基础骨架见 `templates/pages/tmp-title.xhtml`；有仓库参考时先导入整书模板看它的 title 配色/结构。不要为了漂亮改源书文字、擅自把旧卷作者/插画师留在新卷上，或引入缺失的背景图片。
 
 ## 书稿转换边界速查
 
