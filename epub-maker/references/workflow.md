@@ -9,7 +9,7 @@
 - **源书**：要排版的中文 EPUB，或 TXT + 图片 + 字体散件。它提供本书的文字、图片、作者、卷号、简介、制作信息、脚注等真实信息。
 - **成品模板**：用户过去做好的同系列 EPUB。它提供版式、CSS、字体槽位、页面骨架、副封面排法。它只可参考结构和样式，**旧卷正文、封面、简介、制作信息、彩页不是新书内容**。
 
-`templates/pages/` 中的八个 `tmp-*.xhtml`（`tmp-cover`、`tmp-title`、`tmp-message`、`tmp-summary`、`tmp-illus1`、`tmp-contents`、`tmp-section000`、`tmp-postscript`）是 `templates/book/epub-template.epub` 的逐页拆分原件，保留实际标签、类名、行内样式与页面内嵌 `<style>`；归档内的页面仍使用 `cover.xhtml`、`title.xhtml`、`Section000.xhtml` 等原文件名。**先问有没有用户自制成品；有就以成品为版式依据。没有成品时再问是否用仓库整书模板**，同意便 `use-template` 导入。副封面、完整原字体和页面取舍仍须确认；仓库模板和内置兜底有差别，不要冒充用户确定的视觉方案。页面示例标题/简介/出版社（`出版社`）、出处（`出处`）、`轻小说` 只是占位，不写进新书；模板免责声明不进入新书。不要未经许可把用户的源书或模板复制进技能目录。
+`templates/pages/` 中的八个 `tmp-*.xhtml`（`tmp-cover`、`tmp-title`、`tmp-message`、`tmp-summary`、`tmp-illus1`、`tmp-contents`、`tmp-section000`、`tmp-postscript`）是 `templates/book/epub-template.epub` 的逐页拆分原件，保留实际标签、类名、行内样式与页面内嵌 `<style>`；归档内的页面仍使用 `cover.xhtml`、`title.xhtml`、`Section000.xhtml` 等原文件名。**先问有没有用户自制成品；有就以成品为版式依据。没有成品时再问是否用仓库整书模板**，同意便 `use-template` 导入。副封面、完整原字体和页面取舍仍须确认；仓库模板和内置兜底有差别，不要冒充用户确定的视觉方案。页面示例标题/简介/出版社（`出版社`）、出处（`出处`）、`轻小说` 只是占位，不写进新书；模板 `dc:description` 与示例元数据不带入成品。**例外是内置模板 `message.xhtml` 的固定 TSDM 阅读声明：它属于要复现的版面，必须原样保留**，详见 [模板的固定制作信息声明](template.md#固定制作信息声明)。不要未经许可把用户的源书或模板复制进技能目录。
 
 成品目录的一般形状：
 
@@ -68,7 +68,7 @@ python scripts/epub_restyle.py inspect-loose --title "大标题" --author "作�
 
 一次回复只做一次完整展示：
 
-- 在正文嵌入工作目录 `images/` 的**全部**图片（或按对应关系生成的拼图，保留同样编号），不要只说“见附件”；用户必须能逐张看到。
+- 在正文嵌入工作目录 `images/` 的**全部**图片（或按对应关系生成的拼图，保留同样编号），不要只说“见附件”；用户必须能逐张看到。图片直接嵌在当前对话，**禁止为预览、确认或验收调用 `dsh-ego-browser`、Edge 或其他浏览器，不启动本地预览或验收服务**；助手自行查看源图时使用图像读取工具。
 - 列表写：编号、预览里你看到的图是什么、建议用途、为什么。角色不明就直说需要用户指认。
 - 把要问的问题紧接着写成一个编号列表。图片可以带标题；需要用户选择的地方用文字叙述，不用选项按钮、不制造默认答案。
 - 用户确认后，记录真实答复；再继续编辑。若还有缺项，下次只补足未确认的问题，不把之前未答项当默认。
@@ -85,7 +85,7 @@ python scripts/epub_restyle.py inspect-loose --title "大标题" --author "作�
 - **确实不存在**的页：取得用户对“省略”的明确确认后，才能把该页设为 `omit`/`null`（按字段类型）。如果用户说有但源书没有，停下来问其提供内容。
 - **有源页但用户想暂缓**：不能偷偷删源、也不能把模板旧字当成品交付。报告为未完成，等用户补内容或明确选择省略。
 - **副封面**：每本都需要。先看模板是否可沿用及其中的书名、卷号、副标题、作者、画师等字段；缺哪一项就问。模板中没有的新字段不得编造。无模板时自排简洁页，把文字和设计给用户确认。
-- **制作信息、简介文字**：保留源内容，按模板的段落/链接方式渲染。别替用户编免责声明、译注、出品信息或联系方式。模板只是样式来源，不意味着要把旧模板里的固定法务文案照抄成新书内容。
+- **制作信息、简介文字**：保留源内容，按模板的段落/链接方式渲染。源书已有的字段和链接不编造。**使用内置整书模板时，`message.xhtml` 要原样包含模板的 `p.meg`「制作信息」标题、`p.message` 横线和固定 TSDM 阅读声明**（[完整固定块](template.md#固定制作信息声明)）；声明不能改写、删减或把标题换成 `h4`，源书制作信息字段在声明之外按既定模板结构排入。简介只写 `summary.xhtml`，不写进 `content.opf` 的 `dc:description`，也不写进 `plan.json` 的 `metadata.description`。
 
 ### 3.2 图片取舍
 
@@ -100,14 +100,14 @@ python scripts/epub_restyle.py inspect-loose --title "大标题" --author "作�
 
 用 `naming` 的主题发问，再运行 `name` 预览文件名及完整输出路径（省略 `--dir` 默认建议 `<当前运行目录>\Dists\`；用户指定目录则传 `--dir`）；把 `FILENAME:`、`OUTPUT:` 原文给用户看，得到答复后再 `name --user-said` 记录。改字、改卷号或目录后重复预览。
 
-规划元数据时遵循已确认书名/作者/卷号，不从模板 `content.opf` 拷贝旧值。文件命名用至少两位数字；显示书名不补零；无小标题就不放空括号/占位。具体规则和计划字段见 [计划格式](plan-schema.md)。
+规划元数据时遵循已确认书名/作者/卷号，不从模板 `content.opf` 拷贝旧值。文件命名用至少两位数字；显示书名不补零；无小标题就不放空括号/占位。简介只进 `summary.xhtml`，不改 `metadata.description`；构建的 OPF 不输出 `dc:description`。使用内置模板时，`content.opf` 的元数据元素按模板的类型与顺序排列，参考其字段取舍但不带模板示例值或简介；`content.opf` 中出现的元数据值必须来自本书的真实来源或确认。具体规则和计划字段见 [计划格式](plan-schema.md)。
 
 ## 4. 询问书稿特有决定
 
 先用模板 CSS 观察真实效果，再问，不凭类名字面。
 
-- **小标题**：源书相应位置有章节标题块时保留并映射为 `pius1`。如果源书没有、而你想由目录名补，须单独问 `heading_fallback`。源书有标题但计划 `sections[].title` 是别名，不可再新插一条同名标题。找到本节开头已有同文字段落时，只改那一个为标题，不能重复。
-- **隔断符**：默认采用已识别的普通段候选 `biaoti1`，不需要为默认值强制追问。只有用户明确要求另一种全书隔断样式时，才展示候选在模板的实际效果并让用户选 `biaoti2` 或 `none`，用 `confirm-separator` 记录。不按“这行像星号”擅自改 class，不将小标题做成隔断符。没有候选时什么都不做。
+- **小标题**：源书相应位置有章节标题块时保留并映射为 `pius1`。每个小标题连同其后的正文、插图和注释各占一个新的 `SectionNNN.xhtml` 页，不能两个小标题共享一页；`build-report.json` 的 `section_pages` 可按源节顺序核对拆出的实际页面。如果源书没有标题、而你想由目录名补，须单独问 `heading_fallback`。源书有标题但计划 `sections[].title` 是别名，不可再新插一条同名标题。找到本节开头已有同文字段落时，只改那一个为标题，不能重复。同一份可见标题进入正文、文字目录和 `toc.ncx`；保留标题原有的全角 / 半角空格，不能只改目录的空白而正文不动。
+- **隔断符**：默认采用已识别的普通段候选 `biaoti1`，不需要为默认值强制追问。只有用户明确要求另一种全书隔断样式时，才展示候选在模板的实际效果并让用户选 `biaoti2` 或 `none`，用 `confirm-separator` 记录。不按“这行像星号”擅自改 class，不将小标题做成隔断符。没有候选时什么都不做。隔断符本身不改字符、不删内部间距，只清首尾的全部全角 `　`；最终页面中它上方和下方各恰好一个 `<p><br /></p>` 空行段，足够覆盖/替换源稿任意数量的空行，不把隔断符当普通正文空行处理。
 - **连续全角空格**：先运行机械清理；检查报告把相邻受影响段落按组展示，并列每个源 XHTML 文件与块位置。问用户时一次完整列出同组前/后文、原句和建议；用户明确保留才记录 `whitespace_layout`，逐组处理，不把同一组拆成零散单句。标题和隔断符不走这条询问。
 - **后记/特典等辅助页是否入目录**：先看源书原目录有没有列它。不在源目录而在计划中的后记、中记、特典等，逐页问是否加入新书目录；读 `inspect` 报告里的 `source_in_toc`/辅助页字段后，用 `toc-page <plan> postscript|ebook include|exclude --user-said "<用户原话>"` 记录。即便不加入目录，也仍保留对应书脊页；加入时重写 `contents.xhtml` 与 `toc.ncx`。未询问/记录时 `build` 拒绝。
 - **带 class 的 span**：保留是第一选项。若源类在新模板中不存在或效果异常，说明哪个 class、原句和提议的 class/无 class 替代，并解释样式影响；每个改动得到明确同意。用户未答，保留原标签。无 class 的纯排版 span 只是去壳，内部文字不动。
@@ -135,7 +135,7 @@ python scripts/epub_restyle.py inspect-loose --title "大标题" --author "作�
 - 每个实际页面有真实内容；没有残留“空白骨架”“旧卷名”“TODO”文本被当交付。
 - `sections` 顺序与用户确认一致，隔页布局与章节起点一一对应，简介/后记/特典归属正确。
 - `illustrations` 是彩页、`dividers` 是隔页、正文 `items` 是内嵌图，没有错位或漏图。
-- `message` 中书名占位、分开的免责声明/提示行按源文本处理；不要擅改或虚构。图像链接若来自源正文，保持有效样式。
+- `message` 中书名占位、分开的免责声明/提示行按源文本处理；不要擅改或虚构。使用内置整书模板时必须原样包含其固定 TSDM 阅读声明、`p.meg` 标题和 `p.message` 横线；图像链接若来自源正文，保持有效样式。
 - `fonts_dir` 有用户提供的完整原字体并覆盖最终 CSS 实际需要的槽位；模板副本、参考卷字体和子集字体都不算。缺原字体 `build` 会拒绝，缺字/缺字体不是改正文的理由。
 - 带 class span 无擅自删除；隔断符选择已记录；连续全角空格已解决或有确认；小标题回退有记录；模板 CSS 冲突已按真实答复逐条记录。
 - 输出路径和文件名已经展示并确认；没有覆盖用户没有同意的已有文件。
@@ -151,7 +151,7 @@ python scripts/epub_restyle.py verify .\work\book\plan.json
 
 重点看：
 
-- `build-report.json`：`blank_pages` / `blank_reasons` 是有意空白还是未完成；`template_prototypes` 的每页克隆来源/状态/替换项（`fallback` 附 `reason`）；`packaged_images` 对 `unused_images`；`fonts`、`fonts_required_by_css`、`fonts_required_for_layout`、`fonts_missing`、`font_warnings`；`font_subsetting` 警告；`style_extra`；`template_css` / `template_conflicts` 决策；`notes`。
+- `build-report.json`：`section_pages` 是原 `sections` 顺序到实际 `SectionNNN.xhtml` 的对应（一个小标题一页）；`blank_pages` / `blank_reasons` 是有意空白还是未完成；`template_prototypes` 的每页克隆来源/状态/替换项（`fallback` 附 `reason`）；`packaged_images` 对 `unused_images`；`fonts`、`fonts_required_by_css`、`fonts_required_for_layout`、`fonts_missing`、`font_warnings`；`font_subsetting` 警告；`style_extra`；`template_css` / `template_conflicts` 决策；`notes`。
 - `verify`：格式与状态、错误和非致命警告；任何错误都不可交付。非致命警告要人工判断是否可接受并向用户说明。特别是缺字体、回退生成标题、空页残留等。
 - `inspect` 的连续全角空格报告按相邻段落组与源 XHTML 给出；`whitespace_layout` 只记录用户对已展示组的决定。`template-report.md` 与 `template_prototypes` 中 `no-prototype` 或 `fallback` 的页面须向用户说明实际采用通用生成；其余克隆页仍须目检。
 - 产物实际形态：zip 不应损坏，`mimetype` 第一项不压缩，OPF/NCX/页面引用都存在。视觉检查封面、副封面、目录、隔页、脚注、图文交接；纯解包成功不是视觉验收。

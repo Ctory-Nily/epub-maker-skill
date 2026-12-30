@@ -521,13 +521,15 @@ def test_epub_mode():
         assert names[0] == "mimetype" and z.getinfo("mimetype").compress_type == zipfile.ZIP_STORED
         for required in ("OEBPS/Text/cover.xhtml", "OEBPS/Text/title.xhtml", "OEBPS/Text/message.xhtml",
                          "OEBPS/Text/summary.xhtml", "OEBPS/Text/illus1.xhtml", "OEBPS/Text/illus2.xhtml",
-                         "OEBPS/Text/contents.xhtml", "OEBPS/Text/Section000.xhtml",
-                         "OEBPS/Text/Postscript.xhtml", "OEBPS/Styles/style.css", "OEBPS/toc.ncx"):
+                          "OEBPS/Text/contents.xhtml", "OEBPS/Text/Section000.xhtml",
+                          "OEBPS/Text/Section001.xhtml", "OEBPS/Text/Section002.xhtml",
+                          "OEBPS/Text/Postscript.xhtml", "OEBPS/Styles/style.css", "OEBPS/toc.ncx"):
             assert required in names, required
-        assert "OEBPS/Text/Section001.xhtml" in names and "OEBPS/Text/Section002.xhtml" not in names
+        assert "OEBPS/Text/Section003.xhtml" not in names
         assert "OEBPS/Text/Ebook.xhtml" not in names
         assert z.read("OEBPS/Images/note.png") == (ROOT / "assets" / "Images" / "note.png").read_bytes()
-        assert report["pages"].index("Divider001.xhtml") == report["pages"].index("Section001.xhtml") - 1
+        assert report["pages"].index("Section000.xhtml") + 1 == report["pages"].index("Section001.xhtml")
+        assert report["pages"].index("Divider001.xhtml") == report["pages"].index("Section002.xhtml") - 1
         css = z.read("OEBPS/Styles/style.css")
         css_text = css.decode("utf-8")
         # v10: the bundled stylesheet is still the source for non-template
@@ -562,13 +564,15 @@ def test_epub_mode():
         assert '<li class="duokan-footnote-item" id="note2" value="2">第二条注释。</li>' in sec
         assert '第二段，保留标点“？”。<a class="duokan-footnote" epub:type="noteref" href="#note1"' in sec
         assert "[1]" not in sec and ">注</a>" not in sec
-        assert '<p class="pius1">带注的小标题<a class="duokan-footnote" epub:type="noteref" href="#note3" id="note_ref3">' in sec
         # pius1 is the only heading class; blank paragraphs around it are removed.
-        h2_at = sec.index('<p class="pius1">带注的小标题')
-        after_h2 = sec[sec.index('</p>', h2_at) + 4:].lstrip()
-        assert after_h2.startswith('<aside'), sec
-        assert 'href="#note1" id="note_ref4"' in sec
-        assert sec.count('<aside epub:type="footnote"') == 3
+        assert sec.count('<p class="pius1">') == 1
+        sec1 = z.read("OEBPS/Text/Section001.xhtml").decode("utf-8")
+        assert '<p class="pius1">带注的小标题<a class="duokan-footnote" epub:type="noteref" href="#note1" id="note_ref1">' in sec1
+        h2_at = sec1.index('<p class="pius1">带注的小标题')
+        after_h2 = sec1[sec1.index('</p>', h2_at) + 4:].lstrip()
+        assert after_h2.startswith('<aside'), sec1
+        assert '第三条注释。' in after_h2 and 'id="note_ref2"' in sec1
+        assert sec.count('<aside epub:type="footnote"') == 2 and sec1.count('<aside epub:type="footnote"') == 2
         assert sec.index('id="note_ref1"') < sec.index('<aside epub:type="footnote" id="note1"')
         assert sec.index('<aside epub:type="footnote" id="note1"') < sec.index('id="note_ref2"')
         assert '<p><br /></p>' not in sec.split('<p class="pius1">第一章 开始</p>', 1)[1].split('<p>第一段', 1)[0]
@@ -585,7 +589,7 @@ def test_epub_mode():
         text_after_img = sec.index('<p>图片后面的正文。</p>', after_img)
         assert sec[after_img:text_after_img].count('<p><br /></p>') == 1
         assert after_img < sec.index('<p><br /></p>', after_img) < text_after_img
-        sec2 = z.read("OEBPS/Text/Section001.xhtml").decode("utf-8")
+        sec2 = z.read("OEBPS/Text/Section002.xhtml").decode("utf-8")
         assert '<p class="pius1">第二章 继续</p>' in sec2 and 'src="../Images/002.jpg"' in sec2
         assert 'href="#note1" id="note_ref1"' in sec2 and "note_ref2" not in sec2
         assert sec2.rstrip().endswith('</div>\n</body>\n</html>')
@@ -623,10 +627,11 @@ def test_epub_mode():
         assert "<p>第一段简介。</p>" in summary and "<p>第二段简介。</p>" in summary
         assert "目录" not in z.read("OEBPS/Text/contents.xhtml").decode("utf-8")  # reference uses Contents
         ncx = z.read("OEBPS/toc.ncx").decode("utf-8")
-        assert "第一章 开始" in ncx and "后记" in ncx and "Section000.xhtml" in ncx
+        assert "第一章 开始" in ncx and "带注的小标题" in ncx and "后记" in ncx and "Section000.xhtml" in ncx
         assert "<docTitle>\n    <text>测试之书 03</text>\n  </docTitle>" in ncx
         assert 'src="Text/Divider001.xhtml"' in ncx
-        assert 'src="Text/Section001.xhtml"' not in ncx
+        assert 'src="Text/Section001.xhtml"' in ncx and 'src="Text/Section002.xhtml"' not in ncx
+        assert "带注的小标题" in z.read("OEBPS/Text/contents.xhtml").decode("utf-8")
         opf = z.read("OEBPS/content.opf").decode("utf-8")
         assert "<dc:title>测试之书 03</dc:title>" in opf
         assert '<dc:creator opf:role="aut">作者甲</dc:creator>' in opf
@@ -992,6 +997,123 @@ def test_template_style_conflicts():
     print("TEMPLATE EMBEDDED CSS CONFLICT TEST: PASS")
 
 
+def test_bundled_template_mode():
+    """v1.05: the shipped template keeps its page layouts for real book text."""
+    print("\n=== bundled template, complete generated book ===")
+    source_plan_dir = RUN / "epub"
+    assert (source_plan_dir / "plan.json").is_file(), "run test_epub_mode first"
+    out = RUN / "bundled-template"
+    shutil.copytree(source_plan_dir, out)
+    plan_path = out / "plan.json"
+    template = ROOT / "templates" / "book" / "epub-template.epub"
+    r = run("use-template", plan_path, template)
+    assert r.returncode == 0, r.stderr
+    plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    tc = plan["template_clone"]
+    assert tc["fonts_copied"] == [] and tc["reference_font_files"] == [], tc
+    assert tc["prototypes"]["section"]["source"] == "OEBPS/Text/Section000.xhtml", tc["prototypes"]
+    assert tc["prototypes"]["postscript"]["source"] == "OEBPS/Text/Postscript.xhtml", tc["prototypes"]
+    fonts = out / "fonts"
+    chars = fixture_font_chars(template)
+    for font in fonts.glob("*.ttf"):
+        make_tiny_ttf(font, chars)
+    # The bundled base CSS names title.ttf. Supplying a fixture for that name
+    # keeps this integration test focused on layout, not missing-font warnings.
+    make_tiny_ttf(fonts / "title.ttf", chars)
+    plan["fonts_dir"] = str(fonts)
+    plan_path.write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
+    r = run("template-title", plan_path, "--value", "template",
+            "--user-said", "副封面沿用模板的结构和 CSS，只替换这本书的文字。")
+    assert r.returncode == 0, r.stderr
+    r = run("template-font", plan_path, "--value", "user-provided",
+            "--user-said", "字体我会自己提供。")
+    assert r.returncode == 0, r.stderr
+    r = run("build", plan_path)
+    assert r.returncode == 0 and "BUILD OK" in r.stdout, r.stderr
+    r = run("verify", plan_path)
+    assert r.returncode == 0 and "VERIFY: PASS" in r.stdout, r.stderr
+    report = json.loads((out / "build-report.json").read_text(encoding="utf-8"))
+    assert report["section_pages"] == [
+        ["Section000.xhtml", "Section001.xhtml"], ["Section002.xhtml"]
+    ], report["section_pages"]
+    by_file = {x["file"]: x for x in report["template_prototypes"]["pages"]}
+    assert by_file["Section000.xhtml"]["status"] == "cloned"
+    assert by_file["Section001.xhtml"]["status"] == "cloned"
+    assert by_file["Section002.xhtml"]["status"] == "cloned"
+    assert by_file["Postscript.xhtml"]["status"] == "cloned"
+    assert by_file["message.xhtml"]["status"] == "manual"
+    built = Path(json.loads(plan_path.read_text(encoding="utf-8"))["output"])
+    proof = json.loads((out / "verify-report.json").read_text(encoding="utf-8"))
+    assert proof["status"] == "PASS" and proof["output"] == str(built), proof
+    with zipfile.ZipFile(built) as z:
+        names = z.namelist()
+        message = z.read("OEBPS/Text/message.xhtml").decode("utf-8")
+        assert "\n    <p class=\"meg\">制作信息</p>\n    <p class=\"message\">" in message
+        assert "<h4" not in message
+        from epubmaker import build as build_module
+        # compact_xhtml_markup may remove blank lines/indent, never markup or
+        # words.  Compare ignoring layout whitespace so every declaration
+        # character and tag remains covered by this test.
+        compact_ws = lambda s: re.sub(r"\s+", "", s)
+        assert compact_ws(build_module.BUNDLED_MESSAGE_NOTICE) in compact_ws(message)
+        assert "僅供個人學習交流使用，禁作商業用途" in message
+        assert "TSDM不負擔任何責任" in message
+        assert '<span style="color: #eb9586">多看閱讀器</span>' in message
+        for name in names:
+            if re.fullmatch(r"OEBPS/Text/Section\d+\.xhtml", name):
+                page = z.read(name).decode("utf-8")
+                assert page.count('class="pius1"') == 1, (name, page[:500])
+                assert '\n      <p class="pius1">' in page, name
+        first = z.read("OEBPS/Text/Section000.xhtml").decode("utf-8")
+        second = z.read("OEBPS/Text/Section001.xhtml").decode("utf-8")
+        third = z.read("OEBPS/Text/Section002.xhtml").decode("utf-8")
+        assert "第一章 开始" in first and "第一段" in first
+        assert "带注的小标题" in second and "第一条注释" in second
+        # The fixture's first note is referenced by a paragraph on each side
+        # of the split; keeping the definition on both pages is intentional.
+        assert "第一条注释" in first and "第一条注释" in second
+        assert "带注的小标题" not in first and "第一章 开始" not in second
+        for page in (first, second, third):
+            assert '<aside epub:type="footnote"' in page or "aside" not in page
+        assert 'class="illus duokan-image-single"' in first
+        assert 'class="asterisk' in first or 'class="separator' in first or 'class="biaoti1"' in first
+        # Separators have exactly one blank paragraph on each side. Count only
+        # `<p><br /></p>` adjacent lines, not other blank markup in the page.
+        sep_lines = first.splitlines()
+        for i, line in enumerate(sep_lines):
+            if 'class="biaoti1"' in line:
+                prev_blank = i > 0 and sep_lines[i - 1].strip() == "<p><br /></p>"
+                next_blank = i + 1 < len(sep_lines) and sep_lines[i + 1].strip() == "<p><br /></p>"
+                if prev_blank or next_blank:
+                    assert prev_blank and next_blank, (i, sep_lines[i - 4:i + 4])
+                before = i - 1
+                while before >= 0 and sep_lines[before].strip() == "<p><br /></p>":
+                    before -= 1
+                after = i + 1
+                while after < len(sep_lines) and sep_lines[after].strip() == "<p><br /></p>":
+                    after += 1
+                assert i - before <= 2 and after - i <= 2, (i, sep_lines[i - 4:i + 5])
+        opf = z.read("OEBPS/content.opf").decode("utf-8")
+        assert "<dc:description" not in opf
+        extra = z.read("OEBPS/Styles/style-extra.css").decode("utf-8")
+        for css_name in (".tco1", ".tco2", ".tco3", ".contents", ".mulu", ".back", ".bg"):
+            assert css_name in extra, css_name
+        contents = z.read("OEBPS/Text/contents.xhtml").decode("utf-8")
+        assert "第一章<br />" in contents and "开始" in contents
+        # Visible contents labels and NCX labels must agree after normalising
+        # only layout whitespace; generated headings use the same words.
+        anchors = re.findall(r"<a\b[^>]*>(.*?)</a>", contents, flags=re.S | re.I)
+        labels = [html.unescape(re.sub(r"<[^>]+>", "", x)).strip() for x in anchors]
+        labels = [re.sub(r"\s+", " ", x).strip() for x in labels if re.sub(r"\s+", "", x)]
+        ncx = z.read("OEBPS/toc.ncx").decode("utf-8")
+        nav = re.findall(r"<navLabel>\s*<text>(.*?)</text>\s*</navLabel>", ncx, flags=re.S | re.I)
+        nav = [html.unescape(x).strip() for x in nav]
+        # NCX also lists cover/message/summary/illustrations/contents ahead of
+        # the same chapter/postscript labels shown by contents.xhtml.
+        assert labels == nav[-len(labels):], (labels, nav)
+    print("BUNDLED TEMPLATE COMPLETE BOOK TEST: PASS")
+
+
 def test_illustrated_contents_lead():
     print("\n=== illustrated contents lead ===")
     out = RUN / "epub-illustrated-lead"
@@ -1098,7 +1220,7 @@ def test_illustrated_contents_lead():
     r = run("build", plan_path)
     assert r.returncode == 0 and "BUILD OK" in r.stdout, r.stderr
     report = json.loads((out / "build-report.json").read_text(encoding="utf-8"))
-    assert report["pages"].index("Map.xhtml") == report["pages"].index("Section001.xhtml") - 1
+    assert report["pages"].index("Map.xhtml") == report["pages"].index("Section002.xhtml") - 1
     assert report["dividers"][0]["image"] == "map.jpg" and report["dividers"][0]["file"] == "Map.xhtml"
     r = run("verify", plan_path)
     assert r.returncode == 0 and "VERIFY: PASS" in r.stdout, r.stderr
@@ -1295,6 +1417,96 @@ def check_v104_contract():
     print("V104 CONFIRMATION CONTRACT TEST: PASS")
 
 
+def check_v105_contract():
+    """v1.05: classed separators, page splitting, bundled message and metadata."""
+    mod = load_restyle_module()
+    blocks = mod.normalize_body_blocks([
+        {"kind": "para", "text": "　　　　　　§", "html": "　　　　　　§", "orig_class": "biaoti1"},
+        {"kind": "para", "text": "　　普通段落。", "html": "　　普通段落。", "orig_class": ""},
+        {"kind": "para", "text": "　　※　※", "html": "　　※　※", "orig_class": "asterisk"},
+    ])
+    assert blocks[0]["_is_separator"] is True and blocks[0]["text"] == "§", blocks[0]
+    assert blocks[1]["_is_separator"] is False and blocks[1]["text"] == "普通段落。", blocks[1]
+    assert blocks[2]["_is_separator"] is True and blocks[2]["text"] == "※　※", blocks[2]
+    lines = [
+        "    <p><br /></p>",
+        "    <p><br /></p>",
+        '    <p class="biaoti1">　　§</p>',
+        "    <p><br /></p>",
+        "    <p><br /></p>",
+        "    <p><br /></p>",
+        "    <p>后文。</p>",
+        '    <p class="biaoti1">　　　　　　※</p>',
+        "    <p><br /></p>",
+        "  </div>",
+    ]
+    spaced = mod.normalize_separator_spacing(lines)
+    assert spaced == [
+        "    <p><br /></p>",
+        '    <p class="biaoti1">　　§</p>',
+        "    <p><br /></p>",
+        "    <p>后文。</p>",
+        "    <p><br /></p>",
+        '    <p class="biaoti1">　　　　　　※</p>',
+        "    <p><br /></p>",
+        "  </div>",
+    ], spaced
+    contents = (
+        '<p class="mulu"><a href="Section000.xhtml">'
+        '　　序幕5　<span class="tco1">愛公私不分</span></a></p>'
+    )
+    cleaned_contents = mod.normalize_contents_markup(contents)
+    assert "序幕5　<span" in cleaned_contents and "　　序幕" not in cleaned_contents, cleaned_contents
+    assert '<span class="tco1">愛公私不分</span>' in cleaned_contents
+
+    import epubmaker.build as build_module
+    from epubmaker import prototype
+
+    assert build_module._rendered_heading_text(
+        ['    <p class="pius1">序幕1　標題</p>']) == "序幕1　標題"
+    assert build_module._rendered_heading_text(
+        ["    <h4>後記</h4>"]) == "後記"
+    assert build_module._rendered_heading_text(
+        ['    <p class="pius1">短標題</p>']) == "短標題"
+
+    template = ROOT / "templates" / "book" / "epub-template.epub"
+    with zipfile.ZipFile(template) as z:
+        archived_message = z.read("OEBPS/Text/message.xhtml").decode("utf-8")
+        archived_opf = z.read("OEBPS/content.opf").decode("utf-8")
+    editable_message = (ROOT / "templates" / "pages" / "tmp-message.xhtml").read_text(encoding="utf-8")
+    notice = build_module.BUNDLED_MESSAGE_NOTICE
+    assert notice in archived_message and notice in editable_message
+    assert '<p class="meg">制作信息</p>' in archived_message
+    assert "僅供個人學習交流使用，禁作商業用途" in notice
+    assert "TSDM不負擔任何責任" in notice
+    assert '<span style="color: #eb9586">多看閱讀器</span>' in notice
+    assert "<h4" not in notice
+    assert "<dc:description" not in archived_opf
+
+    proto = (
+        '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>旧</title></head><body>'
+        '<div class="box"><p class="old">旧一</p><p class="old">旧二</p></div></body></html>'
+    )
+    generated = (
+        '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>新</title></head><body>'
+        '<div><p>新一</p><p>新二</p></div></body></html>'
+    )
+    cloned, _detail = prototype.clone_reference_page(proto, generated, "section")
+    body = cloned.split("<body>", 1)[1]
+    assert "\n    <div class=\"box\">\n      <p class=\"old\">新一</p>\n      <p class=\"old\">新二</p>\n    </div>\n" in body, body
+    msg_proto = (
+        '<html xmlns="http://www.w3.org/1999/xhtml"><head><title></title></head><body>'
+        '<div><p class="meg">制作信息</p><p class="message">旧</p></div></body></html>'
+    )
+    msg_generated = (
+        '<html xmlns="http://www.w3.org/1999/xhtml"><head><title></title></head><body>'
+        '<div><p class="meg">制作信息</p><p class="message">新</p></div></body></html>'
+    )
+    msg_cloned, _ = prototype.clone_reference_page(msg_proto, msg_generated, "message")
+    assert 'class="meg"' in msg_cloned and "新" in msg_cloned
+    print("V105 LAYOUT CONTRACT TEST: PASS")
+
+
 if __name__ == "__main__":
     check_name_patterns()
     check_css_conflict_parser()
@@ -1302,9 +1514,11 @@ if __name__ == "__main__":
     check_v13_section_indent()
     check_bundled_reference_pages()
     check_v104_contract()
+    check_v105_contract()
     test_epub_mode()
     test_illustrated_contents_lead()
     test_loose_mode()
     test_template_clone_mode()
     test_template_style_conflicts()
+    test_bundled_template_mode()
     print("\nALL SMOKE TESTS PASSED (artifacts in %s)" % RUN)

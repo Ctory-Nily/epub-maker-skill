@@ -5,6 +5,41 @@ from .common import ASSETS, Path, PlanError, VERIFY_REPORT_NAME, _dt, child_elem
 from .source import Source, canonical, extract_blocks, is_footnote_def, read_package
 from .confirm import _sha256_file, validate_divider_naming, write_json
 
+
+def _verify_bundled_message_text(actual_text, source_text):
+    """Allow exactly the bundled template's own colophon additions.
+
+    Source fields must still be present verbatim (modulo existing whitespace
+    canonicalization), in the same order.  Only the template-owned heading,
+    rule before the fixed notice, optional footer rule, and fixed notice are
+    outside the source message.
+    """
+    from html import unescape
+    from .build import BUNDLED_MESSAGE_NOTICE
+
+    prefix = canonical("制作信息──────────────")
+    notice = canonical(unescape(re.sub(r"<[^>]+>", "", BUNDLED_MESSAGE_NOTICE)))
+    actual = canonical(actual_text)
+    expected = canonical(source_text)
+    if actual.startswith(prefix):
+        actual = actual[len(prefix):]
+    else:
+        return False
+    if notice and actual.endswith(notice):
+        actual = actual[:-len(notice)]
+    else:
+        return False
+    if actual == expected:
+        return True
+    # When a source notice is followed by footer fields, bundled-template
+    # rendering separates them with one more template rule.  No other text
+    # insertion is permitted.
+    rule = canonical("──────────────")
+    return any(actual[i:i + len(rule)] == rule
+               and actual[:i] + actual[i + len(rule):] == expected
+               for i in range(len(actual) - len(rule) + 1))
+
+
 def verify_from_plan(plan_path):
     plan_path = Path(plan_path).resolve()
     base = plan_path.parent
@@ -12,6 +47,21 @@ def verify_from_plan(plan_path):
     out_path = Path(resolve_against(plan["output"], base))
     mode = plan.get("mode", "epub")
     errors, warnings = [], []
+    # v1.05: one source section can become several pages, one per pius1
+    # heading.  The build ledger is the authoritative slot -> page mapping.
+    section_pages = None
+    try:
+        candidate = json.loads((base / "build-report.json").read_text(encoding="utf-8"))
+        pages_map = candidate.get("section_pages")
+        if isinstance(pages_map, list) and all(isinstance(group, list) for group in pages_map):
+            section_pages = pages_map
+    except (OSError, ValueError, AttributeError):
+        pass
+
+    def pages_for_slot(slot):
+        if section_pages is not None and slot < len(section_pages):
+            return list(section_pages[slot])
+        return ["Section%03d.xhtml" % slot]
 
     def record_verification():
         try:
@@ -166,7 +216,8 @@ def verify_from_plan(plan_path):
             errors.append("dividers[%d].before_section is not an integer" % i)
             continue
         if slot < len(enabled_for_div):
-            target = "OEBPS/Text/Section%03d.xhtml" % slot
+            target_files = pages_for_slot(slot)
+            target = "OEBPS/Text/" + target_files[0] if target_files else None
         else:
             target = next((p for p in ("OEBPS/Text/Postscript.xhtml", "OEBPS/Text/Ebook.xhtml")
                            if p in spine_paths), None)
@@ -341,15 +392,29 @@ def verify_from_plan(plan_path):
         for i, s in enumerate(plan.get("sections", [])):
             if not isinstance(s, dict) or s.get("omit"):
                 continue
-        # map plan section index -> actual filename index is same as builder's (omit skipped)
+        def footnote_inventory_ok(actual_texts, expected_texts):
+            """Duplicated source notes across split pages are allowed, never altered/missing."""
+            actual_counter = {}
+            for text in actual_texts:
+                actual_counter[text] = actual_counter.get(text, 0) + 1
+            expected_counter = {}
+            for text in expected_texts:
+                expected_counter[text] = expected_counter.get(text, 0) + 1
+            return (all(text in expected_counter for text in actual_counter)
+                    and all(actual_counter.get(text, 0) >= count
+                            for text, count in expected_counter.items()))
+
+        # map plan section index -> actual page files (omit skipped)
         idx = 0
         for s in plan.get("sections", []):
             if not isinstance(s, dict) or s.get("omit"):
                 continue
-            fname = "OEBPS/Text/Section%03d.xhtml" % idx
+            expected_files = pages_for_slot(idx)
             idx += 1
-            if fname not in names:
-                errors.append("missing generated section " + fname)
+            missing_pages = [fn for fn in expected_files if "OEBPS/Text/" + fn not in names]
+            if not expected_files or missing_pages:
+                errors.append("missing generated section " +
+                              (", ".join(missing_pages) if missing_pages else "Section%03d.xhtml" % (idx - 1)))
                 continue
             expected_blocks = ""
             expected_defs = []
@@ -362,17 +427,21 @@ def verify_from_plan(plan_path):
                     sblocks = it.get("blocks", [])
                     expected_blocks += flow_text(sblocks)
                     expected_defs += footnote_texts(sblocks)
-            act_blocks = out_blocks(fname)
+            act_blocks = []
+            for fn in expected_files:
+                act_blocks.extend(out_blocks("OEBPS/Text/" + fn))
             actual = flow_text(act_blocks)
             title = s.get("title") or ""
             exp_c = canonical(expected_blocks)
             act_c = canonical(actual)
+            fname = "OEBPS/Text/" + expected_files[0]
             if exp_c != act_c:
                 if canonical(title) + exp_c == act_c:
                     warnings.append("%s: chapter heading added from title label (not in source body)" % fname)
                 else:
-                    errors.append("TEXT CHANGED in %s (expected %d chars, got %d chars)" % (fname, len(exp_c), len(act_c)))
-            if footnote_texts(act_blocks) != sorted(expected_defs):
+                    errors.append("TEXT CHANGED in section slot %d %s (expected %d chars, got %d chars)" % (
+                        idx - 1, ", ".join(expected_files), len(exp_c), len(act_c)))
+            if not footnote_inventory_ok(footnote_texts(act_blocks), expected_defs):
                 errors.append("FOOTNOTE TEXT CHANGED OR MISSING in %s (expected %d notes, got %d)" % (
                     fname, len(expected_defs), len(footnote_texts(act_blocks))))
         # postscript / ebook
@@ -457,7 +526,17 @@ def verify_from_plan(plan_path):
                 act_msg = "".join(
                     b.get("text", "") for b in out_blocks("OEBPS/Text/message.xhtml")
                     if b.get("kind") not in ("image", "heading"))
-                if canonical(exp_msg) != canonical(act_msg):
+                if plan.get("template_clone"):
+                    from .build import _uses_bundled_template
+                    bundled_message_ok = (
+                        _verify_bundled_message_text(act_msg, exp_msg)
+                        if _uses_bundled_template(plan) else None
+                    )
+                else:
+                    bundled_message_ok = None
+                message_matches = (bundled_message_ok if bundled_message_ok is not None
+                                   else canonical(exp_msg) == canonical(act_msg))
+                if not message_matches:
                     errors.append("TEXT CHANGED in message.xhtml (expected %d chars, got %d chars)" % (
                         len(canonical(exp_msg)), len(canonical(act_msg))))
             pkg = read_package(source)
@@ -479,15 +558,21 @@ def verify_from_plan(plan_path):
         for s in plan.get("sections", []):
             if not isinstance(s, dict) or s.get("omit"):
                 continue
-            fname = "OEBPS/Text/Section%03d.xhtml" % out_idx
+            expected_files = pages_for_slot(out_idx)
+            fname = "OEBPS/Text/" + expected_files[0]
             out_idx += 1
-            if fname not in names:
-                errors.append("missing generated section " + fname)
+            missing_pages = [fn for fn in expected_files if "OEBPS/Text/" + fn not in names]
+            if not expected_files or missing_pages:
+                errors.append("missing generated section " +
+                              (", ".join(missing_pages) if missing_pages else fname))
                 continue
             if s.get("blocks_file"):
                 bf = Path(resolve_against(s["blocks_file"], base))
                 exp = flow_text(json.loads(bf.read_text(encoding="utf-8")))
-                actual = flow_text(out_blocks(fname))
+                act_blocks = []
+                for fn in expected_files:
+                    act_blocks.extend(out_blocks("OEBPS/Text/" + fn))
+                actual = flow_text(act_blocks)
                 if canonical(exp) != canonical(actual):
                     if canonical(s.get("title")) + canonical(exp) == canonical(actual):
                         warnings.append("%s: heading added from section title" % fname)

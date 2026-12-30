@@ -188,8 +188,26 @@ def _parse(raw):
 
 
 def _serialise(root):
+    _indent_layout(root)
     text = ET.tostring(root, encoding="unicode")
     return '<?xml version="1.0" encoding="utf-8"?>\n' + text + "\n"
+
+
+def _indent_layout(el, level=0):
+    """Pretty-print block tags without injecting whitespace into inline runs."""
+    children = list(el)
+    if not children or local(el.tag) not in _LAYOUT_TAGS | {"ul", "ol", "table", "thead",
+                                                          "tbody", "tfoot", "tr", "dl"}:
+        return
+    if not all(local(child.tag) in _LAYOUT_CHILDREN for child in children):
+        return
+    if (el.text or "").strip() or any((child.tail or "").strip() for child in children):
+        return
+    el.text = "\n" + "  " * (level + 1)
+    for index, child in enumerate(children):
+        _indent_layout(child, level + 1)
+        child.tail = ("\n" + "  " * (level + 1) if index < len(children) - 1
+                      else "\n" + "  " * level)
 
 
 def _normalise_styles(root):
@@ -215,6 +233,10 @@ def _normalise_styles(root):
 _BLOCK_TAGS = {"p", "h1", "h2", "h3", "h4", "h5", "h6", "aside", "figure", "blockquote",
                "ol", "ul", "li", "table", "img", "image", "hr", "pre"}
 _CONTAINER_TAGS = {"div", "section", "article", "main"}
+_LAYOUT_TAGS = _CONTAINER_TAGS | {"body", "head", "html"}
+_LAYOUT_CHILDREN = (_BLOCK_TAGS | _CONTAINER_TAGS |
+                    {"body", "head", "html", "title", "link", "meta", "style", "script",
+                     "thead", "tbody", "tfoot", "tr", "dl", "dt", "dd", "nav"})
 
 
 def _block_leaves(container):
@@ -409,7 +431,8 @@ def clone_reference_page(prototype_raw, generated_raw, role, page_title=None):
     return _serialise(proot), detail
 
 
-def apply_reference_prototypes(plan, pages, page_order, plan_dir, blank_files=(), contents_cloned=False):
+def apply_reference_prototypes(plan, pages, page_order, plan_dir, blank_files=(),
+                               contents_cloned=False, skip_roles=()):
     """Clone every selected page from its saved prototype; return a build ledger."""
     tc = plan.get("template_clone") or {}
     protos = tc.get("prototypes") or {}
@@ -425,6 +448,13 @@ def apply_reference_prototypes(plan, pages, page_order, plan_dir, blank_files=()
         name = entry["file"]
         role = role_for_kind.get(entry.get("kind"), "other")
         if name in blank_files or role == "title":
+            continue
+        if role in skip_roles:
+            # The bundled template's colophon is rendered by its dedicated
+            # builder (fixed notice + template-specific fields), not by the
+            # generic reference-page mapper.  Keep that page visible in the
+            # ledger so it is clear this was deliberate, not a missed clone.
+            ledger.append({"file": name, "role": role, "status": "manual"})
             continue
         if role == "ebook" and not protos.get("ebook") and protos.get("postscript"):
             role = "postscript"

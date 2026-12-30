@@ -1,9 +1,15 @@
 ---
 name: epub-maker
-description: 把中文 EPUB，或 TXT + 图片 + 字体散件，按用户自制成品的版式重排为 EPUB。保留书稿正文；只做已确认的页面、图片、命名、模板与有限机械清洁。
+description: 把中文 EPUB，或 TXT + 图片 + 字体散件，按用户自制成品的版式重排为 EPUB。保留书稿正文；只做已确认的页面、图片、命名、模板与有限机械清洁。全程只运行本地制作命令，用户可见预览直接内嵌当前对话，绝不启动浏览器。
 ---
 
 # epub-maker
+
+## 硬性禁止：全程不启动任何浏览器
+
+从读取本技能到交付结束，**禁止调用 `dsh-ego-browser`、`ego_*`、Edge、Chrome 或其他浏览器**，也不要打开 `file://`、本地 HTTP 预览或截图服务。这适用于图片预览、确认、自行观感检查、验收和交付，不是可选建议；没有用户要求时更不得启动。本技能没有任何需要浏览器的步骤。
+
+给用户看的图片只用 Markdown 图片语法**直接内嵌在当前对话**，例如 `![01：封面](<D:\work\book\images\001.jpg>)`；需要自己看图时用当前环境的图像读取工具。成品核对只用 `verify`、ZIP/XML 检查与必要的图像读取，不靠浏览器渲染。若正想为了预览打开网页或浏览器，立即停止——这不是本技能的工作流程。
 
 ## 目的与边界
 
@@ -50,7 +56,7 @@ TXT 和散件用 `inspect-loose`；参数可运行 `python scripts/epub_restyle.
 
 **先展示带编号的全部图片预览，再在正文里用纯文字编号问题询问。** 问题要逐项可回答，不用选项式提问。不得用沉默、含糊的“都行”、自己的推断或提问本身充当用户确认。用户只答了部分，就只记录那一部分并停下等待；不要替用户填其余答案。
 
-必须记录的主题是 `pages`、`images`、`extras`、`naming`、`publisher`。按情形还有 `heading_fallback`、`trailing_divider_naming`、`whitespace_layout`、`toc-page`。展示预览时把图片直接嵌在当前回复或确认消息里，不要把“打开浏览器/启动预览服务”当作流程；不需要浏览器时绝不启动。命令：
+必须记录的主题是 `pages`、`images`、`extras`、`naming`、`publisher`。按情形还有 `heading_fallback`、`trailing_divider_naming`、`whitespace_layout`、`toc-page`。给用户看的预览直接嵌在当前回复或确认消息里；**绝不为了预览、确认或验收调用 `dsh-ego-browser`、Edge 或其他浏览器，也不要启动本地预览/验收服务。** 助手需要自行看图时用图像读取工具。命令：
 
 ```powershell
 python scripts/epub_restyle.py confirm .\work\book\plan.json pages images extras naming publisher --user-said "<用户真实回复的原文>"
@@ -95,7 +101,7 @@ python scripts/epub_restyle.py use-template .\work\book\plan.json .\成品参考
 - **模板字体策略**：完成模板选择后立即检查成品实际用到的字体槽位（含同字多形态的 `title1`/`title2` 等）；报告只读取 CSS/页面的字体引用，**不复制模板内嵌字体**（成品中的内嵌字体通常是子集）。必须请用户提供这些槽位所需的完整原字体文件，放到 `fonts_dir`，缺一个都应停下询问。`template-font` 记录用户确认的字体安排；不得把参考卷子集字体改名复用、自行换字体重命名或删字凑字形。
 - **模板 CSS**：报告会列出模板的基础样式、页面内嵌 `<style>` 和既有 `style-extra.css`。`use-template` 会自动把模板 XHTML 里的 `<style>` 块按来源合并到工作目录的 `template-style-extra.css`，从生成的副封面/目录工作副本去掉该块，原模板不改，行内 `style` 属性保留。内嵌内容属于模板额外 CSS，构建时进入成品 `style-extra.css`，不需要另外运行 `template-css` 询问保留方式。若内嵌/额外 CSS 与基础 `style.css` 的同一作用域、同一完整选择器、同名属性的最终值冲突，报告会列 `C1`、`C2`…及两边数值；必须先给用户看两边值、作用的元素与保留影响，按真实回复用 `template-conflict ... --set C1=base|extra --user-said "..."`（或用户明确整批同边时 `--all base|extra`）记录，未解决前 `build` 拒绝。`base` 保留基础值、移除生成 extra 副本里的冲突声明；`extra` 保留额外值、移除生成基础副本里的冲突声明。若模板还提供独立的 `style-extra.css`，按报告先用 `template-css` 记录 `--style keep|drop|builtin --extra keep|drop`；不能静默拒绝或塞进兜底样式。
 
-记录命令的准确参数看 `python scripts/epub_restyle.py <子命令> --help` 和 [模板](references/template.md)。没有用户成品且用户同意使用内置模板时，用 `use-template` 导入 `templates/book/epub-template.epub`；整体流程照旧，不跳过检查、确认、构建和验收。它是排版参考，不是新书内容的来源，仍须让用户确认副封面和字体安排，画面与文字字段的核对不能省。模板里的页面标题、出版社（`出版社`）、出处（`出处`）、`轻小说` 等示例元数据不得直接当新书信息；按新书真实值/确认值替换，成品不带模板免责声明。若纯内置样式兜底（用户不用模板），才用 `assets/style.css`。
+记录命令的准确参数看 `python scripts/epub_restyle.py <子命令> --help` 和 [模板](references/template.md)。没有用户成品且用户同意使用内置模板时，用 `use-template` 导入 `templates/book/epub-template.epub`；整体流程照旧，不跳过检查、确认、构建和验收。它是排版参考，不是新书内容的来源，仍须让用户确认副封面和字体安排，画面与文字字段的核对不能省。模板里的页面标题、出版社（`出版社`）、出处（`出处`）、`轻小说` 等示例元数据不得直接当新书信息；按新书真实值/确认值替换。**内置模板 `message.xhtml` 的 TSDM 阅读声明是固定的成品版面内容，必须连同 `p.meg` 制作信息标题和 `p.message` 横线原样保留**（准确块见 [模板](references/template.md#固定制作信息声明)），不当作可删的示例散文。`content.opf` 按模板的字段取舍与顺序输出，不带模板的 `dc:description`、示例出版社或出处；简介只在 `summary.xhtml`。若纯内置样式兜底（用户不用模板），才用 `assets/style.css`。
 
 **副封面不是可选装饰。** 缺了就要做：通过 `use-template` 导入整书模板可沿用参考副封面，也可查看 `templates/pages/tmp-title.xhtml` 的实际结构和配色，但不直接复制示例字样。自行设计时用已有 class 写完整 `title.xhtml`，新样式放 `extra_css`。无论哪种方式，都使用模板报告的真实书名/作者/卷号，且必须经用户确认文字字段。不能留旧卷字，也不能只有空白 `title.xhtml`。
 
@@ -106,14 +112,14 @@ python scripts/epub_restyle.py use-template .\work\book\plan.json .\成品参考
 - **页面顺序**：封面 → 副封面 → 制作信息 → 简介 → 彩插 → 目录（可按确认放目录图页）→ 正文区（确认的章节隔页在对应正文前）→ 后记 → 特典。制作信息、简介、后记、特典等可按确认省略；省略是计划变更，不是删除源文件。
 - **章节与条目**：`sections[]` 决定生成哪些正文页及顺序；正文项通常引用源 XHTML 中的文本块。不要把同一段同时放进简介和正文，或把隔页图当正文插图。
 - **非章首隔页**：不是自动 `DividerNNN`。展示位置、图片名与 XHTML 名，确认后用 `confirm-divider <plan> <index> --before-section N --image-name name --xhtml-name Name.xhtml --user-said "<原话>"` 记录到对应隔页项。位置含义与尾端命名见 [计划格式](references/plan-schema.md)。后记、特典等辅助页不在源目录时用 `toc-page <plan> postscript|ebook include|exclude --user-said "<原话>"` 记录逐页选择；未记录会拒绝构建。
-- **制作信息与简介**：分别核对源文确实对应，按模板实际 class/DOM 渲染。制作信息只套原内容/模板字段和链接；简介不能由正文概括。若某页只是书名占位或没有内容，问用户如何处理，别直接上线。
+- **制作信息与简介**：分别核对源文确实对应，按模板实际 class/DOM 渲染。制作信息只套原内容/模板字段和链接；使用内置整书模板时必须原样保留模板的 `p.meg` 标题、`p.message` 横线和固定 TSDM 阅读声明，再填源书已确认的制作信息字段，不另造或改写声明。简介不能由正文概括，只写到 `summary.xhtml`，不填 `metadata.description`，不写 `dc:description` 到 `content.opf`。若某页只是书名占位或没有内容，问用户如何处理，别直接上线。
 - **字体**：把可用字体放入 `fonts_dir`。`illus1.ttf` 用于通用页面，`title1.ttf`、`title2.ttf`…用于副封面，额外 `illus2.ttf`…的用途由用户决定。默认完整嵌入字体原件；只有用户明确要求才传 `--subset-fonts`。详见 [字体与图片](references/fonts.md)。
 
 ### 正文文字与样式的硬规则
 
-1. **`p.pius1` 是唯一的小标题 class。** `p.biaoti1`、`p.biaoti2` 是全书隔断符样式，不是标题，也不要把文内小标题做成它们。正文/后记的章节标题可由现有标题或确认过的 `heading_fallback` 形成。小标题去首尾空白；只清除 `p.pius1` 和小标题 `h4` 上下紧邻的空行段，不清隔断符。
+1. **`p.pius1` 是唯一的小标题 class，并且每个小标题另起一页。** 源稿中每个 `p.pius1` 连同它之后的正文/插图/注释单独生成一个 `SectionNNN.xhtml`，不能两个小标题同页。`p.biaoti1`、`p.biaoti2` 是全书隔断符样式，不是标题，也不要把文内小标题做成它们。正文/后记的章节标题可由现有标题或确认过的 `heading_fallback` 形成。小标题去首尾空白；只清除 `p.pius1` 和后记/特典小标题 `h4` 上下紧邻的空行段。正文标题、文字目录和 `toc.ncx` 用一致的标题文字，原稿的全角/半角空格保留，不做跨处转换。
 2. **普通正文与后记段落**：段首最多去两个全角 `　`；段尾全角 `　` 全清。段中连续的全角空格不自动格式化；检查报告按相邻段落分组并标明源 XHTML，一组一次看全并问 `whitespace_layout`。这不是改句意，但拿不准时给用户看原文与拟改结果。
-3. **隔断符全书默认 `biaoti1`。** 不改符号文字，不凭外观把段落判成隔断符，不在没有候选的书里编造。只有用户明确要求另一种全书隔断样式时，才让用户选 `biaoti2` 或明确选 `none`（都不加 class）并记录：
+3. **隔断符全书默认 `biaoti1`。** 不改符号文字，不凭外观把段落判成隔断符，不在没有候选的书里编造。隔断符段落首尾的全角空格全部清掉（保留符号内部间距）；最终每个隔断符上方和下方都**有且仅有一个** `<p><br /></p>`，不能因源稿多一个空行就多保留。只有用户明确要求另一种全书隔断样式时，才让用户选 `biaoti2` 或明确选 `none`（都不加 class）并记录：
    ```powershell
    python scripts/epub_restyle.py confirm-separator .\work\book\plan.json biaoti1 --user-said "<用户明确选择全书样式的原话>"
    ```
@@ -137,7 +143,7 @@ python scripts/epub_restyle.py verify .\work\book\plan.json
 `verify` 通过后才算成品。除了命令退出码和报告，还应实际核对：
 
 - `verify` 的 `status`、`errors`、`warnings`，以及 `build-report.json` 里的 `blank_pages`、`unused_images`、`packaged_images`、字体/子集化警告和模板 CSS 结果。
-- 书脊顺序、封面/副封面显示、目录链接、正文标题与隔断符、脚注往返、图片比例/裁切与是否串页。工作目录有 QA 检查图/报告时按它核对，并告知用户**未采用的图片**和未填补的占位内容，别把“能解压”说成“视觉已经完美”。
+- 书脊顺序、封面/副封面显示、目录链接、正文标题与隔断符、脚注往返、图片比例/裁切与是否串页。每个 `pius1` 小节各占一页，标题、目录与 `toc.ncx` 的可见文字和空格一致；每个隔断符上下各一个空行段、无残留首尾全角空格。查看生成的 XHTML 是否按层级缩进而不是整页挤成一行。工作目录有 QA 检查图/报告时按它核对，并告知用户**未采用的图片**和未填补的占位内容，别把“能解压”说成“视觉已经完美”。
 - 模板页、副封面、目录等生成的骨架若仍是占位文字，不是完成品；按真实源文补齐或先问用户是否省略/待处理。不得把有意留白说成已检查无误。
 
 ## 第六步：交付与清理

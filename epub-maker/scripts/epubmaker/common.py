@@ -144,17 +144,32 @@ def normalize_summary_text(text):
 def normalize_contents_markup(markup):
     """Clean visible text nodes in contents; preserve every tag and attribute.
 
-    Leading U+3000 is removed, remaining U+3000 becomes an ASCII space, and
-    full-width ASCII letters/digits become their ASCII forms.
+    Leading U+3000 is removed and full-width ASCII letters/digits become their
+    ASCII forms.  Interior U+3000 is kept so contents labels use the same
+    full-width title spacing as the generated heading and NCX.
     """
     parts = re.split(r"(<[^>]+>)", markup or "")
+    in_anchor = False
+    anchor_text_seen = False
     for i in range(0, len(parts), 2):
+        # A contents prototype may split a title into text slots with <br/>
+        # or styled <span> elements.  A U+3000 that begins the second slot is
+        # still interior title spacing, not indentation of the contents list.
+        # Only clean the first text slot of each anchor this way.
+        if i and re.match(r"<a\b", parts[i - 1] or "", flags=re.I):
+            in_anchor = True
+            anchor_text_seen = False
         raw = html.unescape(parts[i])
-        m = re.match(r"[ \t\r\n\f\v\u3000]*", raw)
-        if m:
-            raw = m.group(0).replace("\u3000", "") + raw[m.end():]
-        raw = raw.translate(_FULLWIDTH_ALNUM).replace("\u3000", " ")
+        if not (in_anchor and anchor_text_seen):
+            m = re.match(r"[ \t\r\n\f\v\u3000]*", raw)
+            if m:
+                raw = m.group(0).replace("\u3000", "") + raw[m.end():]
+        raw = raw.translate(_FULLWIDTH_ALNUM)
         parts[i] = esc_text(raw)
+        if in_anchor and raw.strip(" \t\r\n\f\v\u3000"):
+            anchor_text_seen = True
+        if i + 1 < len(parts) and re.match(r"</a\s*>", parts[i + 1] or "", flags=re.I):
+            in_anchor = False
     return "".join(parts)
 
 def _unwrap_unclassed_spans(markup):
@@ -202,6 +217,21 @@ def normalize_body_inline_html(markup):
         parts[texts[-1]] = parts[texts[-1]].rstrip(" ")
     return "".join(esc_text(p) if i in texts else p for i, p in enumerate(parts))
 
+def normalize_separator_inline_html(markup):
+    """Clean a separator paragraph without changing its ornamental symbols.
+
+    Unlike ordinary prose (which keeps all but two leading U+3000), separator
+    indentation is layout-only: its outer full-width spaces are all removed.
+    Spaces between symbols inside the ornament itself are left intact.
+    """
+    normalized = normalize_body_inline_html(markup or "")
+    parts = re.split(r"(<[^>]+>)", normalized)
+    texts = [i for i in range(0, len(parts), 2) if parts[i]]
+    if texts:
+        parts[texts[0]] = parts[texts[0]].lstrip(" \u3000")
+        parts[texts[-1]] = parts[texts[-1]].rstrip(" \u3000")
+    return "".join(parts)
+
 def normalize_body_blocks(blocks):
     """Return copies of body blocks with the v8 layout cleanup applied."""
     result = []
@@ -217,8 +247,12 @@ def normalize_body_blocks(blocks):
                 nb["_is_separator"] = separator
                 nb["_literal_para"] = not separator
                 if separator:
-                    # Preserve the template's decorative star/diamond separator
-                    # and its intentional full-width spacing.
+                    # Strip layout indentation/padding, not the ornament's
+                    # intentional spacing between symbols.
+                    if "text" in b:
+                        nb["text"] = normalize_section_text(b.get("text", "")).strip(" \u3000")
+                    if "html" in b:
+                        nb["html"] = normalize_separator_inline_html(b.get("html") or "")
                     result.append(nb)
                     continue
             if "text" in b:
@@ -278,6 +312,31 @@ def drop_blank_around_headings(lines):
             drop.add(j)
             j += 1
     return [line for i, line in enumerate(out) if i not in drop]
+
+def normalize_separator_spacing(lines):
+    """Give every classed separator exactly one blank line above and below.
+
+    Source blank paragraphs and the renderer's own surrounding blanks may
+    accumulate around a separator.  Collapse that run without touching
+    ordinary paragraph spacing elsewhere in the page.
+    """
+    out = []
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        if _SEPARATOR_LINE_RE.match(line or ""):
+            while out and _BLANK_BR_LINE_RE.match(out[-1]):
+                out.pop()
+            out.append("    <p><br /></p>")
+            out.append(line)
+            out.append("    <p><br /></p>")
+            i += 1
+            while i < len(lines) and _BLANK_BR_LINE_RE.match(lines[i]):
+                i += 1
+            continue
+        out.append(line)
+        i += 1
+    return out
 
 def compact_css(text):
     """Remove empty lines (and trailing whitespace) without changing CSS rules."""
@@ -389,7 +448,7 @@ def is_separator_block(block):
     if block.get("_literal_para") or block.get("_is_separator"):
         return bool(block.get("_is_separator"))
     cls = block.get("orig_class") or ""
-    if re.search(r"(?i)(asterisk|separator|divider|ornament|dinkus|scene[-_ ]?break)", cls):
+    if re.search(r"(?i)(asterisk|separator|divider|ornament|dinkus|scene[-_ ]?break|\bbiaoti(?:1|2)\b)", cls):
         return True
     # v14: an indented paragraph that happens to consist only of dash/ellipsis
     # marks is an ordinary narrative line (for example "　　──……"), not a
@@ -581,6 +640,8 @@ _SPAN_TAG_RE = re.compile(r"</?span\b[^>]*>", re.I)
 _BLANK_BR_HTML_RE = re.compile(r"<br\s*/?>", re.I)
 
 _PIUS1_LINE_RE = re.compile(r'^\s*<p class="pius1">.*</p>\s*$', re.S)
+
+_SEPARATOR_LINE_RE = re.compile(r'^\s*<p\b[^>]*\bclass="[^"]*\bbiaoti(?:1|2)\b[^"]*"[^>]*>.*</p>\s*$', re.S)
 
 _BLANK_BR_LINE_RE = re.compile(r'^\s*<p(?:\s[^>]*)?>\s*(?:<br\s*/?>\s*)+\s*</p>\s*$', re.I | re.S)
 

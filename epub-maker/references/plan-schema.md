@@ -26,7 +26,7 @@
 | `dividers` | 独立隔页列表，见下。 |
 | `sections` | 正文页列表，顺序即生成/书脊顺序。可 `omit` 单节（只在用户知情时）。 |
 | `postscript`、`ebook` | 后记/特典对象（含 `title`、`items` 或 `blocks_file`），没有时为 `null`/`"omit"`。用户未见过的骨架不能当成品。特典存在与否还影响文件名 `bonus`。 |
-| `message`、`summary` | 制作信息/简介对象，或省略值；不是模板正文的存放处。 |
+| `message`、`summary` | 制作信息/简介对象，或省略值；不是模板正文的存放处。简介只生成 `summary.xhtml`，`metadata.description` 不写入 OPF。 |
 | `extra_images` | 额外资源决定，每项至少 `source` 和用户确认的 `keep`（布尔）；`keep` 未填不能擅自假定。 |
 | `items` | loose 模式整体输入的条目；EPUB 正文读取在 `sections[].items` 等。以生成的为准。 |
 | `fonts_dir` | 工作目录或绝对路径指向用户提供的字体目录。 |
@@ -114,13 +114,13 @@ Loose 示例：
 
 ### 制作信息 `message`、简介 `summary`
 
-`message` 可为 `{ "items": [{"type":"text","source":"OEBPS/Text/colophon.xhtml"}], ... }`，建议直接引用真实源制作信息页。设计只把对应字段/段落套模板样式：保留链接（为普通 URL 生成可点击链接时只在明确可识别的文本内，不改字）、横线分隔、免责声明和阅读提醒各自的布局；不要把整本标题当制作信息，也不要替源页乱补固定文字。若检查报告提示 `message_title_only`，要问用户原件是否齐全、是否暂缺或省略。
+`message` 可为 `{ "items": [{"type":"text","source":"OEBPS/Text/colophon.xhtml"}], ... }`，建议直接引用真实源制作信息页。设计只把对应字段/段落套模板样式：保留链接（为普通 URL 生成可点击链接时只在明确可识别的文本内，不改字）、横线分隔、免责声明和阅读提醒各自的布局；不要把整本标题当制作信息，也不要替源页乱补字段。使用内置整书模板时，`message.xhtml` 固定包含 `p.meg` 的「制作信息」标题、`p.message` 的横线及原样 TSDM 阅读声明（[准确固定块](template.md#固定制作信息声明)），不改成 `h4`、不删除声明；源书真实制作信息按同一模板结构排入。若检查报告提示 `message_title_only`，要问用户原件是否齐全、是否暂缺或省略。
 
-`summary` 可为 `{ "text": "第一段\n第二段", "source": "OEBPS/Text/zwji.xhtml" }`。`text` 必须是源书真正简介或用户提供的简介，换行分段；没有就空着并询问，绝不用模型概括正文代替。简介机械清理仅在其自身页面适用（去行首缩进、全角字母数字转 ASCII、空白行清理），不套用正文的整段清理。
+`summary` 可为 `{ "text": "第一段\n第二段", "source": "OEBPS/Text/zwji.xhtml" }`。`text` 必须是源书真正简介或用户提供的简介，换行分段；没有就空着并询问，绝不用模型概括正文代替。简介机械清理仅在其自身页面适用（去行首缩进、全角字母数字转 ASCII、空白行清理），不套用正文的整段清理。简介只在 `summary.xhtml`；`metadata.description` 可由检查阶段保留旧值作来源记录，但 `build` 不把它写入 `content.opf`，也不得新增 `dc:description`。使用内置模板时 OPF 元数据按模板的字段类型与顺序排列，不带模板的示例出版社、出处或简介。
 
 ### 后记、特典
 
-`postscript` 与 `ebook` 对象通常 `title` + `items`（引用真正的后记/特典源 XHTML）或 `blocks_file`（散件）。省略是用户确认后的计划决定。Ebook 存在则 `naming.bonus` 必须准确。不要把正文章节挪进后记页冒充；也别忘了后记/特典各自的标题样式为小标题 `h4`，只清它上下空行。
+`postscript` 与 `ebook` 对象通常 `title` + `items`（引用真正的后记/特典源 XHTML）或 `blocks_file`（散件）。省略是用户确认后的计划决定。Ebook 存在则 `naming.bonus` 必须准确。不要把正文章节挪进后记页冒充；也别忘了后记/特典各自的标题样式为小标题 `h4`，只清它上下空行。正文每个 `pius1` 小标题及其后续内容独立成一个 `SectionNNN.xhtml`；`sections[]` 仍按源稿逻辑节填写。`build-report.json` 的 `section_pages` 记录每一节拆出的一个或多个实际页面；不要为目录/导航私自治标题。正文标题、`contents.xhtml` 与 `toc.ncx` 的可见标题一致，原有全角或半角空格照用。
 
 ## 模板确认与资源目录
 
@@ -133,6 +133,7 @@ Loose 示例：
 
 - 有用户自制成品或已确认使用仓库模板时，生成器优先复用原型中的页面 DOM、类和布局，只替换为新书真实内容与资源；仅在用户确认后局部改写。`template-report.md` 与 `build-report.json` 的 `template_prototypes` 逐页记录来源、状态与替换项：`cloned` 为实际克隆，`cloned-by-contents-builder` 为沿用目录原型，`fallback` 为尝试沿用但目录条目对不上而回退通用生成（`reason` 记录原因），`no-prototype` 为参考没有对应原型而采用通用生成。未沿用原型的页面也须向用户说明，不能声称已沿用参考版式。
 - 模板报告中的字体文件名只是说明，不是可复制的字体。成品所用槽位均须用户在 `fonts_dir` 提供完整原字体；缺失时 `build` 拒绝，不能拿参考卷子集改名充数。
+- 模板克隆的页面、内置参考页与普通生成页都使用可读缩进：每个 XHTML 元素按层级分行。正文页由 `pius1` 切分后，原有正文顺序、每页唯一小标题、成品后记/特典紧邻段落的空行清理及隔断符上下各一个 `<p><br /></p>` 的规则不变；`verify` 检查结构、资源引用、脚注锚点与清理规则。
 
 ## 符号规则
 

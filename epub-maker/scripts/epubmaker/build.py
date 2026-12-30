@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from html import unescape as _html_unescape
-from .common import ASSETS, CONTAINER_XML, HEADING_FALLBACK_TOPIC, IMAGE_EXTS, Path, PlanError, XHTML_LANG, _BLANK_BR_HTML_RE, _NOTE_REF_RE, _dt, clean_ws, compact_css, compact_xhtml_markup, drop_blank_after_pius1, drop_blank_around_headings, esc_attr, esc_text, esc_value, ext_of, fullwidth_space_groups, heading_fallback_confirmed, image_ext, is_separator_block, json, linkify_html, media_type_for, message_is_disclaimer, message_is_red_notice, message_rule_text, normalize_body_blocks, normalize_body_text, normalize_contents_markup, normalize_summary_text, posixpath, re, require_user_confirmations, resolve_against, sys, uuid, zipfile
+from .common import ASSETS, CONTAINER_XML, HEADING_FALLBACK_TOPIC, IMAGE_EXTS, Path, PlanError, XHTML_LANG, _BLANK_BR_HTML_RE, _NOTE_REF_RE, _dt, clean_ws, compact_css, compact_xhtml_markup, drop_blank_after_pius1, drop_blank_around_headings, esc_attr, esc_text, esc_value, ext_of, fullwidth_space_groups, heading_fallback_confirmed, image_ext, is_separator_block, json, linkify_html, media_type_for, message_is_disclaimer, message_is_red_notice, message_rule_text, normalize_body_blocks, normalize_body_text, normalize_contents_markup, normalize_separator_spacing, normalize_summary_text, posixpath, re, require_user_confirmations, resolve_against, sys, uuid, zipfile
 from .source import Source, extract_blocks
 from .render import COVER_BLANK_BODY, EBOOK_BLANK_BODY, MESSAGE_BLANK_BODY, POSTSCRIPT_BLANK_BODY, SUMMARY_BLANK_BODY, TITLE_BLANK_BODY, load_blocks_for, referenced_image_names, wrap_xhtml
 from .fonts import relabel_anchor_preserving_markup, subset_title_fonts
@@ -14,6 +14,78 @@ from .prototype import apply_reference_prototypes
 
 _STYLE_EXTRA_IMPORT = '@import url("style-extra.css");'
 _STYLE_EXTRA_IMPORT_RE = re.compile(r"@import\b[^;]*style-extra\.css[^;]*;", re.I)
+
+# The bundled template's reading notice is fixed boilerplate, not book prose.
+# Keep this byte-for-byte aligned with templates/book/epub-template.epub (and
+# templates/pages/tmp-message.xhtml); tests verify the three copies agree.
+BUNDLED_MESSAGE_NOTICE = '''    <p class="cut-line center">-----------------------------------------------</p>
+    
+    <div class="center em08">
+
+      <p class="message">僅供個人學習交流使用，禁作商業用途</p>
+  
+      <p class="message">下載後請在24小時內刪除，TSDM不負擔任何責任</p>
+  
+      <p class="message">請尊重翻譯、掃圖、錄入、校對的辛勤勞動</p>
+ 
+      <p class="message">轉載請保留完整的資訊，否則往後一律禁止</p>
+   
+      <p class="message"><br/></p>
+
+      <p class="message">建議使用『<span style="color: #eb9586">多看閱讀器</span>』獲得最佳閱讀體驗</p>
+    </div>'''
+
+
+def _uses_bundled_template(plan):
+    """Whether this plan selected the bundled layout (not a finished volume)."""
+    tc = plan.get("template_clone") or {}
+    if not tc or not tc.get("template"):
+        return False
+    bundled = (Path(__file__).resolve().parents[2] / "templates" / "book" /
+               "epub-template.epub").resolve()
+    try:
+        ref = Path(tc["template"]).resolve()
+        return (ref == bundled
+                or (ref.name == "epub-template.epub"
+                    and ref.parent.name == "book"
+                    and ref.parent.parent.name == "templates"))
+    except OSError:
+        return False
+
+
+def _rendered_heading_text(rendered):
+    """Visible text of the first generated heading, with its real spacing."""
+    for line in rendered:
+        match = (re.match(r'^\s*<p class="pius1">(.*?)</p>\s*$', line or "", re.S)
+                 or re.match(r'^\s*<h4\b[^>]*>(.*?)</h4>\s*$', line or "", re.S))
+        if not match:
+            continue
+        text = _html_unescape(re.sub(r"<[^>]+>", "", match.group(1)))
+        # Directory, NCX and rendered headings share this exact label.
+        # Collapse only ASCII layout whitespace, never the intended U+3000.
+        return re.sub(r"[ \t\r\n\f\v]+", " ", text).strip(" \t\r\n\f\v")
+    return ""
+
+
+def _template_metadata_order(template_path):
+    """dc/meta element order from a template OPF; [] when unavailable."""
+    try:
+        with zipfile.ZipFile(template_path) as archive:
+            names = [n for n in archive.namelist() if n.lower().endswith(".opf")]
+            if not names:
+                return []
+            raw = archive.read(names[0]).decode("utf-8")
+    except (OSError, KeyError, UnicodeDecodeError, zipfile.BadZipFile):
+        return []
+    match = re.search(r"<(?:\w+:)?metadata\b[^>]*>(.*?)</(?:\w+:)?metadata>", raw, re.S | re.I)
+    if not match:
+        return []
+    order = []
+    for token in re.finditer(r"<dc:([A-Za-z]+)\b|<meta\b", match.group(1), re.I):
+        name = token.group(1).lower() if token.group(1) else "meta"
+        if name not in order:
+            order.append(name)
+    return order
 
 
 def _strip_style_extra_imports(text):
@@ -767,7 +839,6 @@ def build_from_plan(plan_path, subset_fonts=False):
                         out.append('    <p><br /></p>')
                         out.append('    <p class="%s">%s</p>' % (separator_class, linkify_html(b.get("html", esc_text(b.get("text", ""))))))
                         out.append('    <p><br /></p>')
-                    out.append('    <p><br /></p>')
                 elif _BLANK_BR_HTML_RE.fullmatch((b.get("html") or "").strip()):
                     out.append('    <p><br /></p>')
                 else:
@@ -810,7 +881,8 @@ def build_from_plan(plan_path, subset_fonts=False):
 
     def render_epub_items(items, heading_style, skip_images=None):
         """Extract source XHTML items in order and render their blocks."""
-        return render_blocks(collect_epub_blocks(items), heading_style, skip_images)
+        return render_blocks(normalize_body_blocks(collect_epub_blocks(items)),
+                             heading_style, skip_images)
 
     # ---- cover page -----------------------------------------------------
     cover_body = COVER_BLANK_BODY
@@ -842,7 +914,8 @@ def build_from_plan(plan_path, subset_fonts=False):
 
     # ---- message --------------------------------------------------------
     msg = plan.get("message", {})
-    if msg != "omit" and msg is not None:
+    using_bundled_template = _uses_bundled_template(plan)
+    if msg != "omit" and (msg is not None or using_bundled_template):
         msg_rendered = []
         msg_notice = None
         msg_secondary = []
@@ -906,7 +979,29 @@ def build_from_plan(plan_path, subset_fonts=False):
                     continue
                 msg_rendered.append('      <p class="message">%s：%s</p>' % (
                     esc_text(str(k)), linkify_html(esc_text(str(v)))))
-        if msg_rendered or msg_notice is not None or msg_secondary_rendered:
+        if using_bundled_template:
+            # The bundled template owns this page's structure: p.meg heading,
+            # p.message rules/fields, then its fixed, unmodified declaration.
+            # It must not be passed through the generic/finished-book message
+            # prototype mapper (which cannot know these template slots).
+            parts = ['  <div>',
+                     '    <p class="meg">制作信息</p>',
+                     '    <p class="message">──────────────</p>']
+            parts += ["    " + line.strip() for line in msg_rendered]
+            if msg_notice is not None:
+                parts.append("    " + emit_message_block(msg_notice).strip())
+            if msg_secondary_rendered:
+                parts += ['    <p class="message"><br /></p>',
+                          '    <p class="message">──────────────</p>']
+                for line in msg_secondary_rendered:
+                    footer = line.strip()
+                    footer = re.sub(r'^<p class="message"(?=[ >])',
+                                    '<p class="message em08"', footer, count=1)
+                    parts.append("    " + footer)
+            parts.append(BUNDLED_MESSAGE_NOTICE)
+            parts.append('  </div>')
+            pages["message.xhtml"] = wrap_xhtml("\n".join(parts))
+        elif msg_rendered or msg_notice is not None or msg_secondary_rendered:
             parts = ['  <div>', '    <h4 class="illus1">制作信息</h4>']
             if msg_rendered:
                 parts += ['    <div class="illus1 center">'] + msg_rendered + ['    </div>']
@@ -916,7 +1011,7 @@ def build_from_plan(plan_path, subset_fonts=False):
                 parts += ['    <div class="em08 center">'] + msg_secondary_rendered + ['    </div>']
             parts.append('  </div>')
             pages["message.xhtml"] = wrap_xhtml("\n\n".join(parts))
-        else:
+        elif not using_bundled_template:
             pages["message.xhtml"] = wrap_xhtml(MESSAGE_BLANK_BODY)
             blank_pages.append(("message.xhtml", "制作信息未由用户提供"))
         page_order.append({"file": "message.xhtml", "kind": "message"})
@@ -1045,60 +1140,116 @@ def build_from_plan(plan_path, subset_fonts=False):
             pass
 
     # ---- sections -------------------------------------------------------
+    def _section_groups(blocks):
+        """One page per pius1 heading; leading/blank-only groups stay attached."""
+        def has_content(block):
+            kind = block.get("kind")
+            if kind in ("heading", "image", "footnote_def"):
+                return True
+            raw = block.get("html") or block.get("text") or ""
+            return bool(re.sub(r"<[^>]+>", "", _html_unescape(raw)).strip())
+
+        groups, current = [], []
+        for block in blocks:
+            if (block.get("kind") == "heading" and current
+                    and any(has_content(item) for item in current)):
+                groups.append(current)
+                current = []
+            current.append(block)
+        if current:
+            groups.append(current)
+        groups = groups or [[]]
+
+        # Source EPUBs usually collect aside footnotes at the end of the file.
+        # After splitting pages, each page still needs the definitions cited
+        # on that page.  Keep each definition only where it is referenced;
+        # unreferenced definitions stay for the existing warning, not a crash.
+        definitions = {}
+        for group in groups:
+            for block in group:
+                if block.get("kind") == "footnote_def":
+                    fid = block.get("id") or ""
+                    if fid in definitions:
+                        raise PlanError("duplicate footnote definition id in one section: %s" % fid)
+                    definitions[fid] = block
+        referenced = set()
+        for group in groups:
+            refs = []
+            for block in group:
+                if block.get("kind") not in ("heading", "subhead", "para"):
+                    continue
+                for match in _NOTE_REF_RE.finditer(block.get("html") or ""):
+                    fid = match.group(1)
+                    if fid not in refs:
+                        refs.append(fid)
+            group[:] = [block for block in group if block.get("kind") != "footnote_def"]
+            for fid in refs:
+                if fid in definitions:
+                    group.append(definitions[fid])
+                    referenced.add(fid)
+        for fid, block in definitions.items():
+            if fid not in referenced:
+                groups[-1].append(block)
+        return groups
+
     built_sections = []
     section_count = 0
     for s in plan.get("sections", []):
         if not isinstance(s, dict) or s.get("omit"):
             continue
-        idx = section_count
+        slot_index = section_count
         section_count += 1
-        title = s.get("title") or ("Section%03d" % idx)
+        title = s.get("title") or ("Section%03d" % slot_index)
         if mode == "loose":
             blocks = normalize_body_blocks(load_blocks_for(s, plan_dir) or [])
             if blocks is None:
                 blocks = s.get("blocks", [])
             if not blocks:
                 blocks = normalize_body_blocks(s.get("blocks", []))
-            rendered = render_blocks(blocks, "section", divider_sources)
         else:
             blocks = normalize_body_blocks(collect_epub_blocks(s.get("items", [])))
-            rendered = render_blocks(blocks, "section", divider_sources)
-        # heading fallback: if no heading block was rendered, use the TOC/title label
-        has_heading = any('class="pius1"' in x for x in rendered)
-        if not has_heading:
-            if not heading_fallback_confirmed(plan):
-                raise PlanError(
-                    "Section%03d (%s) has no source pius1/biaoti2 heading. Do not silently "
-                    "insert or merge one: ask the user whether to generate a heading from the "
-                    "title and remove the following blank paragraph. After the user replies, "
-                    "record it with: confirm <plan> %s --user-said \"<user's actual reply>\""
-                    % (idx, title or "(unnamed)", HEADING_FALLBACK_TOPIC))
-            if title:
-                heading_html = '    <p class="pius1">%s</p>' % esc_text(title)
-                # v12: the opening paragraphs may repeat the volume title.
-                # Keep exactly one copy, turned into the generated heading.
-                def _plain_markup(s):
-                    return clean_ws(_html_unescape(re.sub(r"<[^>]+>", "", s)))
-                wanted = clean_ws(title)
-                replaced = False
-                seen = 0
-                for j, line in enumerate(rendered):
-                    if _plain_markup(line) == wanted and not replaced:
-                        rendered[j] = heading_html
-                        replaced = True
-                        break
-                    if _plain_markup(line):
-                        seen += 1
-                        if seen >= 4:
+        for group_index, group in enumerate(_section_groups(blocks)):
+            page_index = len(built_sections)
+            rendered = render_blocks(group, "section", divider_sources)
+            # heading fallback: if no heading block was rendered, use the TOC/title label
+            has_heading = any('class="pius1"' in x for x in rendered)
+            if not has_heading:
+                if not heading_fallback_confirmed(plan):
+                    raise PlanError(
+                        "Section%03d (%s) has no source pius1/biaoti2 heading. Do not silently "
+                        "insert or merge one: ask the user whether to generate a heading from the "
+                        "title and remove the following blank paragraph. After the user replies, "
+                        "record it with: confirm <plan> %s --user-said \"<user's actual reply>\""
+                        % (page_index, title or "(unnamed)", HEADING_FALLBACK_TOPIC))
+                if title:
+                    heading_html = '    <p class="pius1">%s</p>' % esc_text(title)
+                    # v12: the opening paragraphs may repeat the volume title.
+                    # Keep exactly one copy, turned into the generated heading.
+                    def _plain_markup(s):
+                        return clean_ws(_html_unescape(re.sub(r"<[^>]+>", "", s)))
+                    wanted = clean_ws(title)
+                    replaced = False
+                    seen = 0
+                    for j, line in enumerate(rendered):
+                        if _plain_markup(line) == wanted and not replaced:
+                            rendered[j] = heading_html
+                            replaced = True
                             break
-                if not replaced:
-                    rendered.insert(0, heading_html)
-        rendered = drop_blank_around_headings(rendered)
-        fname = "Section%03d.xhtml" % idx
-        body = "  <div>\n" + "\n\n".join(rendered) + "\n  </div>"
-        pages[fname] = wrap_xhtml(body)
-        page_order.append({"file": fname, "kind": "section", "title": title})
-        built_sections.append({"file": fname, "title": title})
+                        if _plain_markup(line):
+                            seen += 1
+                            if seen >= 4:
+                                break
+                    if not replaced:
+                        rendered.insert(0, heading_html)
+            rendered = normalize_separator_spacing(drop_blank_around_headings(rendered))
+            fname = "Section%03d.xhtml" % page_index
+            body = "  <div>\n" + "\n\n".join(rendered) + "\n  </div>"
+            pages[fname] = wrap_xhtml(body)
+            actual_title = _rendered_heading_text(rendered) or title
+            page_entry = {"file": fname, "kind": "section", "title": actual_title,
+                          "section_slot": slot_index, "first_in_slot": group_index == 0}
+            page_order.append(page_entry)
+            built_sections.append(dict(page_entry))
     # ---- postscript -----------------------------------------------------
     built_post = None
     post = plan.get("postscript")
@@ -1117,7 +1268,8 @@ def build_from_plan(plan_path, subset_fonts=False):
             has_heading = any("<h4 " in x for x in rendered)
             if not has_heading and title:
                 rendered.insert(0, '    <h4 class="illus1">%s</h4>' % esc_text(title))
-            rendered = drop_blank_around_headings(rendered)
+            rendered = normalize_separator_spacing(drop_blank_around_headings(rendered))
+            title = _rendered_heading_text(rendered) or title
             pages[fname] = wrap_xhtml("  <div>\n" + "\n\n".join(rendered) + "\n  </div>")
         else:
             pages[fname] = wrap_xhtml(POSTSCRIPT_BLANK_BODY)
@@ -1135,14 +1287,15 @@ def build_from_plan(plan_path, subset_fonts=False):
             title = eb["title"]
         if isinstance(eb, dict) and (eb.get("items") or eb.get("blocks_file")):
             if mode == "loose":
-                blocks = load_blocks_for(eb, plan_dir) or eb.get("blocks", [])
+                blocks = normalize_body_blocks(load_blocks_for(eb, plan_dir) or eb.get("blocks", []))
                 rendered = render_blocks(blocks, "back", divider_sources)
             else:
                 rendered = render_epub_items(eb.get("items", []), "back", divider_sources)
             has_heading = any("<h4 " in x for x in rendered)
             if not has_heading and title:
                 rendered.insert(0, '    <h4 class="illus1">%s</h4>' % esc_text(title))
-            rendered = drop_blank_around_headings(rendered)
+            rendered = normalize_separator_spacing(drop_blank_around_headings(rendered))
+            title = _rendered_heading_text(rendered) or title
             pages[fname] = wrap_xhtml("  <div>\n" + "\n\n".join(rendered) + "\n  </div>")
         else:
             pages[fname] = wrap_xhtml(EBOOK_BLANK_BODY)
@@ -1160,12 +1313,14 @@ def build_from_plan(plan_path, subset_fonts=False):
             return {"file": info["file"], "kind": "divider", "title": "章节隔页", "source": info["source"]}
 
         augmented = []
-        sec_i = 0
+        seen_slots = set()
         for ent in page_order:
             if ent["kind"] == "section":
-                for info in by_slot.get(sec_i, []):
-                    augmented.append(divider_page(info))
-                sec_i += 1
+                slot = ent.get("section_slot")
+                if slot is not None and slot not in seen_slots:
+                    for info in by_slot.get(slot, []):
+                        augmented.append(divider_page(info))
+                    seen_slots.add(slot)
             augmented.append(ent)
         if by_slot.get(built_section_total):
             at = next((i for i, e in enumerate(augmented) if e["kind"] in ("postscript", "ebook")),
@@ -1177,8 +1332,12 @@ def build_from_plan(plan_path, subset_fonts=False):
     include_post_in_toc = bool(built_post) and _auxiliary_in_toc(plan, "postscript", post)
     include_ebook_in_toc = bool(built_ebook) and _auxiliary_in_toc(plan, "ebook", eb)
     contents_entries = []
-    for idx, s in enumerate(built_sections):
-        target = chapter_start.get(idx, {}).get("file", s["file"])
+    for s in built_sections:
+        slot = s.get("section_slot")
+        if s.get("first_in_slot") and slot in chapter_start:
+            target = chapter_start[slot]["file"]
+        else:
+            target = s["file"]
         contents_entries.append((target, s["title"]))
     if include_post_in_toc:
         contents_entries.append(("Postscript.xhtml", built_post["title"]))
@@ -1389,25 +1548,33 @@ def build_from_plan(plan_path, subset_fonts=False):
         language = "zh-CN"
     identifier = md.get("identifier") or ("urn:uuid:%s" % uuid.uuid4())
     date = md.get("date") or _dt.date.today().isoformat()
-    desc = md.get("description") or ""
-    meta_lines = ['    <dc:identifier id="BookId" opf:scheme="UUID">%s</dc:identifier>' % esc_value(identifier),
-                  '    <dc:title>%s</dc:title>' % esc_value(title),
-                  '    <dc:language>%s</dc:language>' % esc_value(language)]
+    # The summary belongs on summary.xhtml only. Never write a synopsis into
+    # package metadata, even when an old plan still carries metadata.description.
+    meta_tagged = [
+        ("identifier", '    <dc:identifier id="BookId" opf:scheme="UUID">%s</dc:identifier>' % esc_value(identifier)),
+        ("title", '    <dc:title>%s</dc:title>' % esc_value(title)),
+        ("language", '    <dc:language>%s</dc:language>' % esc_value(language)),
+    ]
     for c in creators:
-        meta_lines.append('    <dc:creator opf:role="aut">%s</dc:creator>' % esc_value(c))
-    meta_lines.append('    <dc:date opf:event="modification">%s</dc:date>' % esc_value(date))
+        meta_tagged.append(("creator", '    <dc:creator opf:role="aut">%s</dc:creator>' % esc_value(c)))
+    meta_tagged.append(("date", '    <dc:date opf:event="modification">%s</dc:date>' % esc_value(date)))
     if md.get("publisher"):
-        meta_lines.append('    <dc:publisher>%s</dc:publisher>' % esc_value(md["publisher"]))
+        meta_tagged.append(("publisher", '    <dc:publisher>%s</dc:publisher>' % esc_value(md["publisher"])))
     for s in md.get("subjects", []) or []:
-        meta_lines.append('    <dc:subject>%s</dc:subject>' % esc_value(s))
+        meta_tagged.append(("subject", '    <dc:subject>%s</dc:subject>' % esc_value(s)))
     if md.get("source"):
-        meta_lines.append('    <dc:source>%s</dc:source>' % esc_value(md["source"]))
+        meta_tagged.append(("source", '    <dc:source>%s</dc:source>' % esc_value(md["source"])))
     if md.get("rights"):
-        meta_lines.append('    <dc:rights>%s</dc:rights>' % esc_value(md["rights"]))
-    if desc:
-        meta_lines.append('    <dc:description>%s</dc:description>' % esc_value(desc))
+        meta_tagged.append(("rights", '    <dc:rights>%s</dc:rights>' % esc_value(md["rights"])))
     if cover_image_id:
-        meta_lines.append('    <meta name="cover" content="%s"/>' % esc_attr(cover_image_id))
+        meta_tagged.append(("meta", '    <meta name="cover" content="%s"/>' % esc_attr(cover_image_id)))
+    template_order = _template_metadata_order(resolve_against(tc["template"], plan_dir)) if tc.get("template") else []
+    if template_order:
+        rank = {name: index for index, name in enumerate(template_order)}
+        meta_tagged = sorted(enumerate(meta_tagged),
+                             key=lambda pair: (rank.get(pair[1][0], len(rank)), pair[0]))
+        meta_tagged = [entry for _, entry in meta_tagged]
+    meta_lines = [line for _tag, line in meta_tagged]
 
     spine_lines = []
     for ent in page_order:
@@ -1443,11 +1610,12 @@ def build_from_plan(plan_path, subset_fonts=False):
         nav.append(("彩页", illus_pages[0]["file"]))
     contents_nav_file = contents_illus_file or "contents.xhtml"
     nav.append(("目录", contents_nav_file))
-    sec_i = 0
     for e in page_order:
         if e["kind"] == "section":
-            nav.append((e["title"], chapter_start.get(sec_i, {}).get("file", e["file"])))
-            sec_i += 1
+            slot = e.get("section_slot")
+            target = (chapter_start[slot]["file"]
+                      if e.get("first_in_slot") and slot in chapter_start else e["file"])
+            nav.append((e["title"], target))
     if include_post_in_toc:
         nav.append((built_post["title"], built_post["file"]))
     if include_ebook_in_toc:
@@ -1474,7 +1642,8 @@ def build_from_plan(plan_path, subset_fonts=False):
     files["OEBPS/toc.ncx"] = "\n".join(ncx).encode("utf-8")
 
     prototype_report = apply_reference_prototypes(
-        plan, pages, page_order, plan_dir, {name for name, _reason in blank_pages}, cloned_contents)
+        plan, pages, page_order, plan_dir, {name for name, _reason in blank_pages}, cloned_contents,
+        {"message"} if using_bundled_template else ())
 
     for n in sorted(pages):
         page = pages[n]
@@ -1512,6 +1681,11 @@ def build_from_plan(plan_path, subset_fonts=False):
         "output": str(out_path),
         "metadata": dict(plan.get("metadata", {}) or {}),
         "pages": [e["file"] for e in page_order],
+        "section_pages": [
+            [s["file"] for s in built_sections if s.get("section_slot") == slot]
+            for slot in range(sum(1 for s in plan.get("sections", [])
+                                  if isinstance(s, dict) and not s.get("omit")))
+        ],
         "blank_pages": [b[0] for b in blank_pages],
         "blank_reasons": {b[0]: b[1] for b in blank_pages},
         "fonts": sorted(fonts),

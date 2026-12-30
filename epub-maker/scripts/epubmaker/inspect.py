@@ -354,7 +354,7 @@ def inspect_epub(source, workdir):
     if summary_source:
         a("- 简介页：已从源书 `%s` 识别到并收入 `summary.xhtml`（段落原样，套用模板样式）；请对照检查没有漏段。" % summary_source)
     else:
-        a("- 简介（dc:description）：%s" % ("已取得，共 %d 字符；简介页会按换行套用模板的普通段落样式" % len(md["description"]) if md["description"] else "**没有** —— 已生成空白骨架，必须问用户填什么或是否删除；同时提醒用户：原书目录可能是一张图片（可单独成页 contents-illus.xhtml，点击目录先到那里，再到文字 contents.xhtml）"))
+        a("- 简介来源（原档 `dc:description`）：%s" % ("已取得，共 %d 字符，已作为候选放入 `plan.summary.text`，确认后只排进 `summary.xhtml`；生成的 `content.opf` 不写入 `dc:description`。" % len(md["description"]) if md["description"] else "**没有** —— 已生成空白骨架，必须问用户填什么或是否删除；同时提醒用户：原书目录可能是一张图片（可单独成页 contents-illus.xhtml，点击目录先到那里，再到文字 contents.xhtml）"))
     if message_source:
         a("- 制作信息页：已从源书 `%s` 识别到，内容原样套用 message.xhtml 模板；请对照检查没有漏行、链接可点。" % message_source)
         if message_title_only:
@@ -485,12 +485,12 @@ def inspect_epub(source, workdir):
     a("- 用户最初只给了输入文件或存放目录，不是对页面识别、图片角色、命名选项或成品文件名的确认；")
     a("- 不得替用户回答、把沉默/未反对当确认，或把你的提问写成用户原话。")
     a("")
-    a("1. 打开 `images/` 预览并给用户看封面和**每一类纯图片候选**，逐张/分组请用户确认是彩页、隔页、正文插图还是不用。收到回复后才填 `illustrations` / `dividers` / `sections[].items`/什么都不填。拿不准必须问用户，不许自行归入章节或当成彩页。")
+    a("1. 直接在回复中内嵌 `images/` 的封面和**每一类纯图片候选**给用户看；**不要为此调用 `dsh-ego-browser`、Edge 或其他浏览器，不要要求用户打开预览网页或启动任何本地预览/验收服务**。逐张/分组请用户确认是彩页、隔页、正文插图还是不用。收到回复后才填 `illustrations` / `dividers` / `sections[].items`/什么都不填。拿不准必须问用户，不许自行归入章节或当成彩页。")
     a("2. 请用户确认 sections、识别的制作信息页和简介页是否正确；`message`/`summary` 已是原书文字重排的结果，只需检查有没有漏段或漏行，不要改写。")
     a("3. 制作信息已自动取源书；若未识别到，问用户要**制作信息**（作者、插画、翻译、润色、图源、嵌字、美工；没给的字段不要写）后再填 `message`。有源页时不要另编。")
     a("4. 问用户**有没有特典**。没有 → `ebook` 保持 null；有 → 填 `{\"title\": \"…\", \"items\": [...]}` 或 `\"blank\"`。")
     a("6. 所有字体由用户提供：把用户给的字体文件放进 `%s`（现在为空）。槽位约定：`title1.ttf`、副封面需要第二种字体时的 `title2.ttf`，以及任意 `title3.ttf`…都用于 `title.xhtml`（构建时自动在 style.css 加 @font-face/.titleN 类）；`illus1.ttf` 用于除 title 外的正文/标题/简介/制作信息/目录/后记（CSS 已定义）。若书籍有特殊样式需要其他字体，问用户**是否需要、用哪个字体文件、用在哪里**，并放入 `illus2.ttf`、`illus3.ttf`…。默认**整份嵌入**用户提供的字体，不裁剪；仅当用户明确要求时才在构建时使用 `--subset-fonts`。**不要自行使用、下载或推断任何其他字体**。" % fonts_dir.resolve())
-    a("7. 检查 `summary`：若已识别到源书简介页，会保留其段落（去掉标题）；若没有识别到，dc:description 只会填入纯文本，没有描述则是 `blank` 空白骨架——请让用户确认内容来源和去留。")
+    a("7. 检查 `summary`：若已识别到源书简介页，会保留其段落（去掉标题）；若没有识别到，原档 `dc:description` 只会作为候选纯文本填入 `plan.summary.text`，没有描述则是 `blank` 空白骨架——请让用户确认内容来源和去留。简介成品只排进 `summary.xhtml`，不要写入生成的 `content.opf` 的 `dc:description`。")
     a("8. `title.xhtml` 不能用空白骨架交付：可先用 `use-template` 复用成品模板的副封面候选并核对替换文字，或参照封面风格手工制作后把 XHTML 路径填入 `title_xhtml`。给用户看过文字和设计，收到实际答复后用 `template-title` 记录。")
     a("9. **只有收到用户回复后**，才把用户对每类事项的**实际回复原话**记录到 `confirmations`（不要记录自己的提问或猜测）。")
     a("")
