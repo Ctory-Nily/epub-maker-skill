@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from .common import OPTIONAL_CONFIRMATION_TOPICS, Path, PlanError, USER_CONFIRMATION_TOPICS, argparse, default_workdir, sys
-from .confirm import record_divider_naming, record_separator_style, record_user_confirmations, set_output_name
+from .confirm import record_directory_choice, record_divider_naming, record_separator_style, record_user_confirmations, set_output_name
 from .inspect import inspect_epub, inspect_loose
 from .build import build_from_plan
 from .verify import verify_from_plan
@@ -60,6 +60,12 @@ def main(argv=None):
     p.add_argument("style", choices=["biaoti1", "biaoti2", "none"])
     p.add_argument("--user-said", required=True, metavar="REPLY")
 
+    p = sub.add_parser("toc-page", help="record whether an auxiliary page absent from the source TOC enters the generated TOC")
+    p.add_argument("plan")
+    p.add_argument("page", choices=["postscript", "ebook"])
+    p.add_argument("choice", choices=["include", "exclude"])
+    p.add_argument("--user-said", required=True, metavar="REPLY")
+
     p = sub.add_parser("build", help="build the templated EPUB from a confirmed plan.json")
     p.add_argument("plan")
     p.add_argument("--subset-fonts", action="store_true",
@@ -79,14 +85,14 @@ def main(argv=None):
     if args.cmd == "inspect-epub":
         args.out = args.out or str(default_workdir("epub", Path(args.source).stem))
         inspect_epub(args.source, args.out)
-        print("INSPECT OK. STOP BEFORE EDITING: read %s and open the picture previews, then ask the user "
+        print("INSPECT OK. STOP BEFORE EDITING: read %s and show the picture previews inline in the current conversation, then ask the user "
               "to confirm pages/images/extras/naming/publisher and any applicable optional topics. "
               "Do NOT edit plan.json, run name --user-said, or build "
               "until the user replies." % (Path(args.out) / "report.md"))
     elif args.cmd == "inspect-loose":
         args.out = args.out or str(default_workdir("epub", args.title))
         inspect_loose(args.title, args.author, args.text, args.images, args.fonts, args.out, summary=args.summary)
-        print("INSPECT OK. STOP BEFORE EDITING: read %s and inspect the candidates, then ask the user "
+        print("INSPECT OK. STOP BEFORE EDITING: read %s and inspect the candidates inline in the current conversation, then ask the user "
               "to confirm pages/images/extras/naming/publisher and any applicable optional topics. "
               "Do NOT edit plan.json, run name --user-said, or build "
               "until the user replies." % (Path(args.out) / "report.md"))
@@ -114,6 +120,12 @@ def main(argv=None):
             record_separator_style(args.plan, args.style, args.user_said)
         except PlanError as e:
             print("SEPARATOR CONFIRM ERROR: " + str(e), file=sys.stderr)
+            return 2
+    elif args.cmd == "toc-page":
+        try:
+            record_directory_choice(args.plan, args.page, args.choice == "include", args.user_said)
+        except PlanError as e:
+            print("TOC CHOICE ERROR: " + str(e), file=sys.stderr)
             return 2
     elif args.cmd == "build":
         try:

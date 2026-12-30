@@ -29,7 +29,7 @@ OEBPS/
 
 - 顺序：封面 → 副封面 → 制作信息 → 简介 → 彩插 → 目录（若有目录图，一张或多张图页在文字目录前）→ 按确认插入的章节隔页和正文 → 后记 → 特典。不要将隔页合并到正文、简介或目录。
 - 用户真的要求省略某页时，才在计划中 `omit`/相应空值；页面缺失、字号难看或想省事不是省略理由。封面缺失、骨架占位都是未完成，必须在交付前补全或向用户说明。
-- `toc.ncx` 包含封面、实际存在的制作信息/简介、彩插入口、目录入口、各章、后记、特典；各章 `starts_chapter: true` 的隔页是目录入口，显示文字用该章标题。未标章首的隔页不占章入口。文字目录页链接各正文节与后记；特典是否显示和确认过的目录图形态按计划生成，不能把已确认的导航结构无缘无故覆盖。
+- `toc.ncx` 包含封面、实际存在的制作信息/简介、彩插入口、目录入口、各章及确认加入目录的辅助页；各章 `starts_chapter: true` 的隔页是目录入口，显示文字用该章标题。未标章首的隔页不占章入口。后记/中记/特典等若不在源目录，按 `toc-page` 逐页确认后加入 `toc.ncx` 与 `contents.xhtml`；不入目录也仍保留书脊。确认过的目录图形态按计划生成，不能把已确认的导航结构无故覆盖。
 - `contents_nav` 标记的目录图不属于普通彩页：`plan.illustrations` 中相应对象按确认顺序生成图页，单张 `contents-illus.xhtml`，多张 `contents-illus001.xhtml` 等并放在文字目录之前，`toc.ncx`/guide 的目录入口指到第一张。不要为凑图页把正文彩图设成目录图。若原书只有目录图、没有简介，先提醒用户，仍要确实确认用途。
 
 ## 从成品模板复用
@@ -41,13 +41,13 @@ python scripts/epub_restyle.py use-template .\work\book\plan.json .\用户成品
 它在工作目录里写：
 
 - `template-style.css`：模板多个基础 CSS 按引用顺序合并的副本；若与内置 `assets/style.css` 实质相同，报告会说明采用内置基准；不要把整份再塞进 `extra_css`。
-- `template-style-extra.css`：模板附带的额外 CSS。它会收集模板 XHTML 页面里的 `<style>` 块（按页面与块出现顺序），也包含模板独立的 `style-extra.css`（若有）。仅有内嵌 CSS 时不需要整份保留取舍；若模板另有独立 `style-extra.css` 与基础 `style.css` 共存，必须让用户决定整份保留方式，再用 `template-css`。报告和 `template_clone.css_extra_origin(s)` 会说明来源。
-- 从模板复制到 `fonts_dir` 的字体文件。它们只是模板带出的候选；用户仍需提供/确认本卷要用的原字体，不能用不匹配的字形瞒着做。
+- `template-style-extra.css`：模板附带的额外 CSS。它会收集模板 XHTML 页面里的 `<style>` 块（按页面与块出现顺序），也包含模板独立的 `style-extra.css`（若有）。仅有内嵌 CSS 时不需要整份保留取舍；若模板另有独立 `style-extra.css` 与基础 `style.css` 共存，必须让用户决定整份保留方式，再用 `template-css`。报告和 `template_clone.css_extra_origin(s)` 会说明来源。页内 `<style>` 提取后进入全书共用的 `style-extra.css`，并非只绑定原页面；若其选择器与原书其他页面的 class 重名，可能连带改到那些页面，必须对照成品逐页检查。
+- **不复制模板字体。** 报告按模板 CSS 的 `@font-face` 引用列出候选槽位（尤其 `title1`、`title2` 等同字多形态）；构建时再按最终页面实际命中的 CSS 规则（包括标签选择器、`font` 简写与行内字体）核对必需原件，未用的字面不会强行索要。参考卷中的字体通常是子集，不能复用为新卷成品字体。请用户逐槽位提供完整原字体并放入 `fonts_dir`，未提供则停止询问；构建缺必需原件会拒绝。
 - `template-title-…xhtml`：候选副封面，结构/class/行内样式都保留，只做已允许的候选文字替换或你传入的 `--replace`。原页的 `<style>` 块已提取到 `template-style-extra.css`，并从这份生成副本移除（原模板不动），所以定稿后样式仍在最终 extra 中，不要手动再复制一遍。把它逐项给用户核对后定稿，它才是新书的 `title_xhtml`。
 - `template-contents-…xhtml`：目录结构的副本，供 build 沿用标签/样式并重写新书条目。同样会提取并移除副本中的 `<style>` 块。旧卷章名与链接不会当新书内容保留。
 - `template-report.md`：来源、CSS、字体、标题字段替换、模板出版社等总览。先看它再问。
 
-`use-template` 只带入版式、候选副封面/目录结构与字体文件，**不会**把模板旧正文、简介、制作信息、封面或彩页当新书内容。用户给了多模板/旧卷分卷不统一时，先确认以哪一版为准，不混搭类名和字体而破坏视觉。
+`use-template` 带入版式、页面 DOM 原型、候选副封面/目录结构并生成报告，**不会**把模板旧正文、简介、制作信息、封面或彩页当新书内容，也不复制字体。有自制成品时，能对应的正文、后记、特典、简介、制作信息等最终页按报告中的真实原型克隆 DOM/class/布局并填入新书真实内容，不是只复制 CSS 后换回默认模板。`template-report.md` 与 `build-report.json` 的 `template_prototypes` 逐页记录来源、状态与替换项：`cloned` 是实际克隆，`cloned-by-contents-builder` 是目录构造器沿用目录原型，`fallback` 是尝试沿用但目录条目对不上而回退通用生成（带 `reason`），`no-prototype` 表示参考没有对应原型而使用通用生成；对未沿用原型的页面须向用户说明，不能声称沿用了参考版式。用户给了多模板/旧卷分卷不统一时，先确认以哪一版为准，不混搭类名和字体而破坏视觉。
 
 ### 副封面确认
 
@@ -72,7 +72,11 @@ python scripts/epub_restyle.py template-title .\work\book\plan.json --value temp
 - `illus2.ttf`、`illus3.ttf`…：额外字体槽，具体用途由用户决定。
 - `title1.ttf`、`title2.ttf`…：副封面展示字体；同一字可分成不同形态。报告识别到的第三种及更多字体用 `title3.ttf`… 槽位，build 对用户提供而模板未覆盖的槽位自动加 `@font-face`/类。必须仍按实际需要设计展示效果，不能自称自动还原每个字形。
 
-字体由用户提供到 `fonts_dir`，不要在技能目录或网上找字体自动补。默认**完整原样嵌入**所有提供的字体，不删字形、不自动 subset。仅当用户明确要求通过 `--subset-fonts` 构建时才子集化，依赖 `fontTools`；原字体不改，缺字/无分配字符/子集化失败会拒绝，向用户报告具体槽位和原错误，不要改正文、换字或瞒着改用完整字体。检查模板报告、构建警告和样式实际效果；缺字体不是“已经完美”。
+字体由用户提供到 `fonts_dir`，不要在技能目录、模板或网上找字体自动补；模板内嵌字体不复制。默认**完整原样嵌入**用户提供的字体，不删字形、不自动 subset。仅当用户明确要求通过 `--subset-fonts` 构建时才子集化，依赖 `fontTools`；原字体不改，缺字/无分配字符/子集化失败会拒绝，向用户报告具体槽位和原错误，不要改正文、换字或瞒着改用完整字体。最终页面实际使用的 CSS 字体槽位缺文件时 `build` 拒绝；缺字体不是“已经完美”。
+
+### 模板元数据
+
+新书自行检查出的书名、作者、来源、分类与权利信息优先，模板 `content.opf` 里的示例值不能盖掉真实元数据。真实源书已有的 `dc:subject`、`dc:rights` 保留；源书完全没有这些字段时，元数据同步才补上 `轻小说` 与 `制作者：DSH`。模板副封面的示例作者等字段也不会被当成自动命名依据，仍须从新书来源核对或向用户确认。
 
 模板确认后记录：
 
@@ -84,7 +88,7 @@ python scripts/epub_restyle.py template-font .\work\book\plan.json --value "<用
 
 ### 模板 CSS 冲突与新增规则
 
-`use-template` 已复制基础样式，并把模板独立 `style-extra.css` 与所有 XHTML 的 `<style>` 提取到 `template-style-extra.css`。只有模板另带独立 `style-extra.css`、且基础样式也同时保留时，才需要运行 `template-css` 选整份保留方式；用户事先看到差异并按以下字段选择：
+`use-template` 已复制基础样式，并把模板独立 `style-extra.css` 与所有 XHTML 的 `<style>` 提取到 `template-style-extra.css`。仓库模板的副封面 `tco` 配色和目录 `.contents/.mulu/.back/.bg` 页面专用规则均在页面 `<style>` 中，导入会统一进入额外样式来源；基础 `style.css` 不再包含目录专用规则，`assets/style.css` 也已移除 `tco*`、`box*`、`upper`。只有模板另带独立 `style-extra.css`、且基础样式也同时保留时，才需要运行 `template-css` 选整份保留方式；用户事先看到差异并按以下字段选择：
 
 ```powershell
 python scripts/epub_restyle.py template-css .\work\book\plan.json --style keep --extra keep --user-said "<用户实际决定>"
@@ -126,8 +130,8 @@ python scripts/epub_restyle.py template-conflict .\work\book\plan.json --all bas
 
 ### 标题与隔断符
 
-- 源书标题块生成 `p.pius1`，去首尾空白（含全角空格）。`p.biaoti2` 不是内嵌小标题。标题上下如果有 `<p><br /></p>` 空行块，最终只清 `p.pius1` 和 Postscript/Ebook 标题 `h4` 紧邻的；不要在这些标题前多补。
-- 源书原有的装饰性整行符号可作为隔断符候选：保持符号内容，不按空格/标点自行“整理”。用户对全书选一个样式后，由对应 class 渲染，前后按模板保留空行关系。不知道它是不是隔断符，展示原文问；没有候选就不加。
+- 源书标题块生成 `p.pius1`，去首尾空白（含全角空格）。`p.biaoti1` 是普通候选默认隔断 class，`p.biaoti2` 不是内嵌小标题。标题上下如果有 `<p><br /></p>` 空行块，最终只清 `p.pius1` 和 Postscript/Ebook 标题 `h4` 紧邻的；不要在这些标题前多补。
+- 源书原有的装饰性整行符号可作为隔断符候选：保持符号内容，不按空格/标点自行“整理”。全书默认 `biaoti1`；只有用户明确要求另一种全书样式才用 `confirm-separator` 覆盖为 `biaoti2`/`none`。前后按模板保留空行关系。没有候选就不加。
 - 小标题缺失时问是否用目录标题生成；正文若已有同文字段只改成唯一 `p.pius1`，不能插入第二份。普通段落剩连续全角空格需问；不要拿它偷偷改标题。
 
 ### 正文插图、已有脚注
@@ -147,7 +151,7 @@ python scripts/epub_restyle.py template-conflict .\work\book\plan.json --all bas
 
 ### 可用类与模板配色
 
-先把实际使用的模板 CSS 当事实来源；没模板、或经确认使用内置 `assets/style.css` 时才从其中选类。不要引用未定义或缺资源的类。仓库整书模板的副封面把配色写在页内 `<style>` 中：`.tco1` 白字带棕影、`.tco2` 橙、`.tco3` 蓝；导入时自动提取到额外 CSS。
+先把实际使用的模板 CSS 当事实来源；没模板、或经确认使用内置 `assets/style.css` 时才从其中选类。不要引用未定义或缺资源的类。仓库整书模板的副封面把配色/阴影写在页内 `<style>` 中（`.tco1`–`.tco3` 等），导入时自动提取并进入成品 `style-extra.css`；目录专用规则同样来自 `contents.xhtml` 的页内 `<style>`。基础 `style.css` 不包含这些页面专用规则，`assets/style.css` 的 `tco*`、`box*`、`upper` 已按用户要求删除，不要搬回或另存。
 
 内置兜底常见可用类：
 

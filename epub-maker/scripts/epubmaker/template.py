@@ -19,6 +19,7 @@ from .common import PlanError, resolve_against
 from .confirm import display_title_unpadded
 from .source import Source, read_package
 from .styles import extract_style_blocks, find_css_conflicts
+from .prototype import page_role, role_from_document
 
 
 def _write(path, obj):
@@ -165,14 +166,73 @@ def use_template(plan_path, template_epub, user_said=None, title_mode=None, font
     if template_extra_present:
         css_extra_file.write_text(combined_extra, encoding="utf-8")
 
-    font_dir = Path(resolve_against(plan.get("fonts_dir") or "fonts", wd))
-    font_dir.mkdir(parents=True, exist_ok=True)
-    fonts = []
-    for m in pkg["manifest"]:
-        if m["href"].lower().endswith((".ttf", ".otf", ".woff", ".woff2")):
-            dest = font_dir / Path(m["href"]).name
-            dest.write_bytes(src.read(m["href"]))
-            fonts.append(dest.name)
+    # Embedded fonts in a finished volume are normally subsets.  They are
+    # evidence of which fonts the layout used, never source files for the new
+    # book.  Do not copy their bytes or create a fonts directory here.
+    reference_font_files = sorted(Path(m["href"]).name for m in pkg["manifest"]
+                                  if m["href"].lower().endswith((".ttf", ".otf", ".woff", ".woff2")))
+    font_slots = set()
+    for raw_css in css_parts + extra_css_parts + embedded_parts:
+        clean_css = re.sub(r"/\*.*?\*/", "", raw_css, flags=re.S)
+        for body in re.findall(r"@font-face\s*\{([^{}]*)\}", clean_css, re.I):
+            font_slots.update(Path(name).stem for name in re.findall(
+                r"url\(\s*['\"]?[^)\"']*?/Fonts/([^)\"'\s]+)", body, re.I))
+    css_font_families = sorted({clean.strip("'\" ") for part in css_parts + extra_css_parts + embedded_parts
+                                for clean in re.findall(r"(?<!-)font-family\s*:\s*([^;}]+)", part, re.I)
+                                if clean.strip("'\" ")})
+
+    # Save sanitised page copies as real prototypes.  The caller's EPUB is
+    # never changed; later build steps clone one matching page per page kind.
+    proto_dir = wd / "template-pages"
+    proto_dir.mkdir(parents=True, exist_ok=True)
+    prototypes = {}
+    role_rank = {}
+    for item in pkg.get("manifest", []):
+        page = item.get("path") or item.get("href")
+        if page not in pages_without_styles or not re.search(r"\.x?html?$", page, re.I):
+            continue
+        role = page_role(page)
+        if role == "other":
+            role = role_from_document(pages_without_styles[page]) or role
+        if role in ("title", "contents"):
+            role_name = role
+        elif role == "cover":
+            role_name = "cover"
+        elif role in ("message", "summary", "postscript", "ebook"):
+            role_name = role
+        elif role == "illustration":
+            role_name = "illustration"
+        elif role == "section":
+            role_name = "section"
+        else:
+            continue
+        if role_name in ("cover", "illustration"):
+            image_count = len(re.findall(r"<(?:img|image)\b", pages_without_styles[page], re.I))
+            if image_count != 1:
+                # A multi-image gallery is not a safe single-page prototype.
+                # That page falls back to the generic layout, reported below.
+                continue
+        score = (role_name == "section", -len(re.findall(r"<p\b", pages_without_styles[page], re.I)))
+        if role_name in prototypes and role_rank.get(role_name, (False, 0)) >= score:
+            continue
+        filename = "proto-%02d-%s" % (len(prototypes) + 1, Path(page).name)
+        (proto_dir / filename).write_text(pages_without_styles[page], encoding="utf-8")
+        prototypes[role_name] = {"source": page, "file": str((proto_dir / filename).relative_to(wd)).replace("\\", "/")}
+        role_rank[role_name] = score
+    # A finished volume can name its chapters without the word "Section".
+    # Pick the remaining prose page with the most paragraphs as the generic
+    # chapter prototype, unless a named chapter was already found.
+    if "section" not in prototypes:
+        candidates = [(len(re.findall(r"<p\b", pages_without_styles[p], re.I)), p)
+                      for p in pages_without_styles if re.search(r"\.x?html?$", p, re.I)
+                      and page_role(p) == "other"]
+        candidates = [x for x in candidates if x[0] >= 3]
+        if candidates:
+            count, page = max(candidates)
+            if count >= 3:
+                filename = "proto-%02d-%s" % (len(prototypes) + 1, Path(page).name)
+                (proto_dir / filename).write_text(pages_without_styles[page], encoding="utf-8")
+                prototypes["section"] = {"source": page, "file": str((proto_dir / filename).relative_to(wd)).replace("\\", "/")}
     # Also copy CSS-referenced images that the template may use as decoration.
     imgs = []
     for m in pkg["manifest"]:
@@ -225,13 +285,9 @@ def use_template(plan_path, template_epub, user_said=None, title_mode=None, font
         contents_out = wd / ("template-contents-" + Path(contents_page).name)
         contents_out.write_text(raw_contents, encoding="utf-8")
 
-    # Keep source metadata but enrich naming from it (user still confirms naming).
-    naming = plan.setdefault("naming", {})
-    if new_title and not naming.get("title"):
-        naming["title"] = new_title
-    creators = md.get("creators") or []
-    if creators and not naming.get("author"):
-        naming["author"] = "、".join(creators)
+    # The template is a layout reference, not the new book's metadata.  Never
+    # fill a missing naming field with its sample title or placeholder author.
+    # Naming must come from the inspected source and the user's own reply.
 
     plan["template_clone"] = {
         "template": str(Path(template_epub).resolve()),
@@ -246,7 +302,11 @@ def use_template(plan_path, template_epub, user_said=None, title_mode=None, font
         "css_conflicts": css_conflicts,
         "css_extra_imported_in_base": base_has_extra_import,
         "css_already_in_base": css_already_in_base,
-        "fonts_copied": sorted(fonts),
+        "fonts_copied": [],
+        "reference_font_files": reference_font_files,
+        "font_slots": sorted(font_slots),
+        "css_font_families": css_font_families,
+        "prototypes": prototypes,
         "title_source": title_page,
         "title_replacements": replaced,
         "contents_source": contents_page,
@@ -277,7 +337,11 @@ def use_template(plan_path, template_epub, user_said=None, title_mode=None, font
         + ("（与 skill 的基础 style.css 一致，成品沿用这份样式）"
            if css_already_in_base else
            "（按源文件顺序合并；成品只采用这份模板 CSS，不再叠加技能内置的 style.css；本书 extra_css 最后追加）"),
-        f"- 带入字体：{', '.join(sorted(fonts)) or '无'}",
+        "- 带入字体：无。参考中的嵌入字体（可能是子集）绝不提取或复用；不从模板复制字体。",
+        f"- 参考中嵌入的字体文件名（仅告知，不取用）：{', '.join(reference_font_files) or '无'}",
+        f"- CSS 引用的字体文件槽位（需用户提供完整原件）：{', '.join(sorted(font_slots)) or 'CSS 未声明字体文件；请检查页面内联字体并用 fontTools 列出字体族与样式'}",
+        f"- CSS 声明的 font-family（仅供核对原件）：{', '.join(css_font_families) or '无'}",
+        f"- 保存的页面原型：{'; '.join(k + '←' + v['source'] for k, v in sorted(prototypes.items())) or '无'}",
         f"- 标题页模板：{title_page or '未找到；请自行制作 title.xhtml'}",
         f"- 已做的候选文本替换：{replaced or '无（请人工检查标题文字）'}",
         f"- 模板出版社（dc:publisher）：{md.get('publisher') or '模板未提供'}",
@@ -339,12 +403,15 @@ def use_template(plan_path, template_epub, user_said=None, title_mode=None, font
         "标题文字若按字符拆在多个 span 中，自动整串替换不会命中；请查看 `title.xhtml` 预览，"
         "用 `use-template --replace \"旧字=新字\"` 传精确替换（可重复），再核对报告里的“已做的候选文本替换”。",
         "",
-        "本次只从模板带入 CSS、字体与结构化标题页/目录骨架；正文、简介、制作信息、图片、目录链接来自源书。"
-        "模板 CSS 按源文件顺序合并，后写覆盖前写；`extra_css` 是本书新增规则，不等于模板额外 CSS。",
+        "有参考时，除标题/目录骨架外，其余页面也从对应原型克隆：保留页面外壳、嵌套标签、类名与行内属性，"
+        "只替换文字、图片引用和内容槽数量。原型的正文/示例文字不会带入成品。模板 CSS 按源文件顺序合并，"
+        "后写覆盖前写；`extra_css` 是本书新增规则，不等于模板额外 CSS。",
         "",
     ]
     (wd / "template-report.md").write_text("\n".join(report), encoding="utf-8")
-    print("TEMPLATE IMPORTED:", len(css_names), "css,", len(fonts), "fonts, title:", title_page)
+    print("TEMPLATE IMPORTED:", len(css_names), "css, 0 fonts copied, prototypes:", len(prototypes), "title:", title_page)
+    if font_slots:
+        print("FONTS REQUIRED FROM USER (complete originals; reference subsets are not reusable):", ", ".join(sorted(font_slots)))
     print("TEMPLATE REPORT:", wd / "template-report.md")
 
 

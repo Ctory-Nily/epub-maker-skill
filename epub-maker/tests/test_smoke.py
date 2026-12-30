@@ -423,10 +423,9 @@ def test_epub_mode():
     assert r.returncode == 0, r.stderr
     plan = json.loads((out / "plan.json").read_text(encoding="utf-8"))
     assert all(plan["confirmations"][topic]["user_said"] == USER_REPLY for topic in CONFIRM_TOPICS)
-    # A detected separator candidate needs its own explicit, single-style confirmation.
-    r = run("confirm-separator", out / "plan.json", "biaoti1", "--user-said", "隔断符统一用第一种样式。")
-    assert r.returncode == 0, r.stderr
-    assert json.loads((out / "plan.json").read_text(encoding="utf-8"))["separator_style"]["class"] == "biaoti1"
+    # biaoti1 is the book-wide default; it does not require a mandatory style
+    # questionnaire.  A recorded explicit biaoti2 choice is tested separately.
+    assert plan.get("separator_style") is None
     r = run("build", out / "plan.json")
     assert r.returncode != 0 and not (out / "restyled.epub").exists()
     r = run("confirm", out / "plan.json", "pages", "--user-said", "   ")
@@ -447,7 +446,7 @@ def test_epub_mode():
     assert plan["output_confirmed"] is False and Path(plan["output"]) == final_epub.resolve()
     assert plan["metadata"]["title"] == "测试之书 03"
     assert plan["metadata"]["creator"] == "作者甲" and plan["metadata"]["creators"] == ["作者甲"]
-    assert plan["metadata"]["language"] == "zh-CN" and plan["metadata"]["subjects"] == ["轻小说"]
+    assert plan["metadata"]["language"] == "zh-CN" and plan["metadata"]["subjects"] == ["旧主题"]
     assert plan["metadata"]["rights"] == "制作者：DSH" and plan["metadata"]["source"] == "测试来源社"
     assert "[作者甲] 测试之书 03 [简] (日翻)" + SUFFIX in r.stdout
     r = run("build", out / "plan.json")
@@ -632,7 +631,7 @@ def test_epub_mode():
         assert "<dc:title>测试之书 03</dc:title>" in opf
         assert '<dc:creator opf:role="aut">作者甲</dc:creator>' in opf
         assert "<dc:language>zh-CN</dc:language>" in opf
-        assert "<dc:subject>轻小说</dc:subject>" in opf
+        assert "<dc:subject>旧主题</dc:subject>" in opf
         assert "<dc:source>测试来源社</dc:source>" in opf
         assert "<dc:rights>制作者：DSH</dc:rights>" in opf
         assert "<dc:creator>作者甲</dc:creator>" not in opf and "雪子" not in opf
@@ -785,6 +784,9 @@ def make_template_clone_epub(path, title_style=None):
             title_doc = title_doc.replace(
                 "</head>", '  <style type="text/css">\n' + title_style + "\n  </style>\n</head>")
         files["OEBPS/Text/title.xhtml"] = title_doc.encode("utf-8")
+        files["OEBPS/Text/ch3.xhtml"] = doc(
+            '<div class="after-shell"><h4 class="after-heading"><span class="ornament">✦</span> 后记</h4>'
+            '<div class="after-body"><p class="after-para">后记里的句子。</p></div></div>').encode("utf-8")
         files["OEBPS/Text/contents.xhtml"] = doc(
             '<div class="bold illus1" style="margin: 0;">'
             '<p class="contents"><b>Contents</b></p>'
@@ -833,6 +835,8 @@ def test_template_clone_mode():
     assert tc["css_sources"] == ["OEBPS/Styles/ref-a.css", "OEBPS/Styles/ref-b.css"], tc
     assert tc["css_extra_origin"] == "embedded" and not tc["css_extra_requires_choice"], tc
     assert tc["embedded_style_sources"] == ["OEBPS/Text/title.xhtml <style#1>"], tc
+    assert tc["fonts_copied"] == [] and tc["reference_font_files"] == [], tc
+    assert tc["prototypes"]["postscript"]["source"] == "OEBPS/Text/ch3.xhtml", tc["prototypes"]
     assert Path(tc["css_file"]).name == "template-style.css" and Path(tc["css_file"]).is_file()
     assert tc["contents_xhtml"] and Path(tc["contents_xhtml"]).is_file()
     assert tc["title_source"] == "OEBPS/Text/title.xhtml"
@@ -862,6 +866,10 @@ def test_template_clone_mode():
         built_title = z.read("OEBPS/Text/title.xhtml").decode("utf-8")
         assert "<style" not in built_title.lower()
         assert ".embedded-title-only { color: #224466; }" in z.read("OEBPS/Styles/style-extra.css").decode("utf-8")
+        cloned_post = z.read("OEBPS/Text/Postscript.xhtml").decode("utf-8")
+        assert 'class="after-shell"' in cloned_post and 'class="after-heading"' in cloned_post
+        assert 'class="after-body"' in cloned_post and 'class="after-para"' in cloned_post
+        assert "✦" not in cloned_post and "后记里的句子。" in cloned_post
         assert 'style="letter-spacing: 2px;"' in z.read("OEBPS/Text/contents.xhtml").decode("utf-8")
         contents = z.read("OEBPS/Text/contents.xhtml").decode("utf-8")
         assert 'class="mulu"' in contents and 'class="no-d keep-me"' in contents
@@ -882,6 +890,11 @@ def test_template_clone_mode():
         assert ".tpl-only { color: #112233; }" in css
         assert ".tpl-only { font-style: italic; }" in css
         assert "text-indent: 2em" not in css, "bundled style.css must not be appended to a template book"
+    clone_report = json.loads((out / "build-report.json").read_text(encoding="utf-8"))["template_prototypes"]
+    clone_by_file = {x["file"]: x for x in clone_report["pages"]}
+    assert clone_by_file["Postscript.xhtml"]["status"] == "cloned"
+    assert clone_by_file["Postscript.xhtml"]["source"] == "OEBPS/Text/ch3.xhtml"
+    assert clone_by_file["Postscript.xhtml"]["changed_slots"] >= 1
 
     # Cleanup needs an explicit reply, a PASS record matching the current
     # output bytes, and a marked work directory; otherwise it refuses.
@@ -1173,7 +1186,113 @@ def check_bundled_reference_pages():
     title = (pages_dir / "tmp-title.xhtml").read_text(encoding="utf-8")
     assert "<style type=\"text/css\">" in title
     assert ".tco1 {" in title and ".tco2 {" in title and ".tco3 {" in title
+    contents = (pages_dir / "tmp-contents.xhtml").read_text(encoding="utf-8")
+    assert "<style type=\"text/css\">" in contents
+    for rule in (".contents{", ".mulu{", ".back{", ".bg{"):
+        assert rule in contents, rule
+    base_css = (ROOT / "assets" / "style.css").read_text(encoding="utf-8")
+    for name in [*(f"tco{i}" for i in range(7)), *(f"box{i}" for i in range(1, 5)), "upper"]:
+        assert re.search(r"(?<![\w-])\." + re.escape(name) + r"(?![\w-])", base_css) is None, name
+    with zipfile.ZipFile(template) as z:
+        archived_css = z.read("OEBPS/Styles/style.css").decode("utf-8")
+        for rule in (".contents", ".mulu", ".back", ".bg"):
+            assert re.search(r"(?<![\w-])\\?" + re.escape(rule) + r"(?![\w-])", archived_css) is None, rule
     print("BUNDLED REFERENCE SPLIT PAGES TEST: PASS")
+
+
+def check_v104_contract():
+    """v1.04: grouped whitespace provenance, optional TOC entries, default divider."""
+    mod = load_restyle_module()
+    blocks = [
+        {"kind": "para", "text": "甲　　乙", "_source": "OEBPS/Text/ch1.xhtml"},
+        {"kind": "para", "text": "丙　　丁", "_source": "OEBPS/Text/ch1.xhtml"},
+        {"kind": "para", "text": "中间的普通段落。", "_source": "OEBPS/Text/ch1.xhtml"},
+        {"kind": "para", "text": "戊　　己", "_source": "OEBPS/Text/ch2.xhtml"},
+    ]
+    groups = mod.fullwidth_space_groups(blocks)
+    assert len(groups) == 2, groups
+    assert groups[0]["source"] == "OEBPS/Text/ch1.xhtml"
+    assert [p["block_index"] for p in groups[0]["paragraphs"]] == [0, 1]
+    assert groups[1]["source"] == "OEBPS/Text/ch2.xhtml"
+    assert [p["block_index"] for p in groups[1]["paragraphs"]] == [3]
+    # inspect reports the normalized blocks build would actually render:
+    # ordinary two-U+3000 paragraph indents must not be listed as spacing
+    # decisions. Four leading U+3000 leave a two-space run after cleanup.
+    indent_only = mod.normalize_body_blocks([
+        {"kind": "para", "text": "　　普通缩进。", "html": "　　普通缩进。", "_source": "ch.xhtml"},
+        {"kind": "para", "text": "　　　　extra one", "html": "　　　　extra one", "_source": "ch.xhtml"},
+        {"kind": "pius1", "text": "　　标题", "html": "　　标题", "_source": "ch.xhtml"},
+    ])
+    leftover = mod.fullwidth_space_groups(indent_only)
+    assert len(leftover) == 1 and len(leftover[0]["paragraphs"]) == 1, leftover
+    assert leftover[0]["paragraphs"][0]["text"].startswith("　　"), leftover
+
+    import epubmaker.build as build_module
+    guard = build_module._auxiliary_in_toc
+    assert guard({"mode": "epub"}, "postscript", {"source_in_toc": True}) is True
+    assert guard({"mode": "epub", "directory_choices": {"postscript": {"include": False}}},
+                 "postscript", {"source_in_toc": False}) is False
+    assert guard({"mode": "epub", "directory_choices": {"postscript": {"include": True}}},
+                 "postscript", {"source_in_toc": False}) is True
+    assert guard({"mode": "loose"}, "ebook", {}) is True
+    ebook_in_toc = {"items": [{"type": "text", "source": "OEBPS/Text/bonus.xhtml"}]}
+    listed_plan = {"mode": "epub", "candidates": {"toc": [{"path": "OEBPS/Text/bonus.xhtml"}]}}
+    assert guard(listed_plan, "ebook", ebook_in_toc) is True
+    absent_plan = {"mode": "epub", "candidates": {"toc": [{"path": "OEBPS/Text/ch1.xhtml"}]}}
+    try:
+        guard(absent_plan, "ebook", ebook_in_toc)
+        raise AssertionError("ebook absent from source TOC must require a choice")
+    except mod.PlanError as exc:
+        assert "toc-page" in str(exc)
+    try:
+        guard({"mode": "epub"}, "postscript", {"source_in_toc": False})
+        raise AssertionError("missing auxiliary TOC confirmation must be refused")
+    except mod.PlanError as exc:
+        assert "toc-page" in str(exc)
+    font_css = """
+    @font-face { font-family: 'H1 Font'; src: url("../Fonts/h1.ttf"); }
+    @font-face { font-family: shortfont; src: url("../Fonts/short.woff"); }
+    @font-face { font-family: spaced; src: url("../Fonts/spaced.otf"); }
+    @font-face { font-family: unused; src: url("../Fonts/unused.ttf"); }
+    h1 { font-family: 'H1 Font', serif; }
+    .lead { font: italic 16px/1.5 shortfont, serif; }
+    p.remote { font: 12px/1.4 spaced, serif; }
+    .unused { font-family: unused; }
+    """
+    font_page = '<html><body><h1>标题</h1><p class="lead">正文</p></body></html>'
+    fonts = build_module._fonts_required_for_layout(font_css, [font_page])
+    assert fonts == ["h1.ttf", "short.woff"], fonts
+    # Declaring a face in CSS is not enough: unused title fonts are not asked.
+    assert not build_module._fonts_required_for_layout(
+        font_css, ["<html><body><p class='other'>正文</p></body></html>"])
+
+    import epubmaker.prototype as prototype_module
+    proto = ('<html xmlns="http://www.w3.org/1999/xhtml"><head><title>旧</title></head><body>'
+             '<div class="book-box" id="box1"><p title="OLD ONE" aria-label="OLD LABEL" data-note="OLD NOTE">PROTO ONE</p>'
+             'PROTO TAIL TEXT<p>PROTO TWO</p></div><div class="footer"><p>PROTO END</p></div></body></html>')
+    generated_page = ('<html xmlns="http://www.w3.org/1999/xhtml"><head><title>新</title></head><body>'
+                      '<div class="content"><p title="NEW TIP" aria-label="NEW LABEL">第一段</p>'
+                      '<p>第二段</p><p data-note="NEW NOTE">第三段</p></div></body></html>')
+    cloned, detail = prototype_module.clone_reference_page(proto, generated_page, "section")
+    assert "PROTO" not in cloned and "OLD " not in cloned, cloned
+    assert cloned.count('class="book-box"') == 1, cloned
+    assert 'id="box1"' not in cloned, cloned
+    assert 'title="NEW TIP"' in cloned and 'aria-label="NEW LABEL"' in cloned, cloned
+    assert 'data-note="NEW NOTE"' in cloned, cloned
+    assert [x for x in re.findall(r"<p\b[^>]*>([^<]+)</p>", cloned)] == ["第一段", "第二段", "第三段"], cloned
+    assert detail["added_nodes"] == ["paragraph"] * 3, detail
+
+    proto_plan = {"template_clone": {"template": "sample.epub", "prototypes": {
+        "contents": {"source": "old-contents.xhtml", "file": "proto-contents.xhtml"}}}}
+    contents_ledger = prototype_module.apply_reference_prototypes(
+        proto_plan, {"contents.xhtml": "<html/>"}, [{"file": "contents.xhtml", "kind": "contents"}], RUN,
+        contents_cloned=False)
+    assert contents_ledger["pages"][0]["status"] == "fallback", contents_ledger
+    contents_ledger = prototype_module.apply_reference_prototypes(
+        proto_plan, {"contents.xhtml": "<html/>"}, [{"file": "contents.xhtml", "kind": "contents"}], RUN,
+        contents_cloned=True)
+    assert contents_ledger["pages"][0]["status"] == "cloned-by-contents-builder", contents_ledger
+    print("V104 CONFIRMATION CONTRACT TEST: PASS")
 
 
 if __name__ == "__main__":
@@ -1182,6 +1301,7 @@ if __name__ == "__main__":
     check_v10_formatting_and_gate()
     check_v13_section_indent()
     check_bundled_reference_pages()
+    check_v104_contract()
     test_epub_mode()
     test_illustrated_contents_lead()
     test_loose_mode()

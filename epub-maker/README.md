@@ -1,4 +1,4 @@
-# epub-maker 1.03
+# epub-maker 1.04
 
 给 DeepSeek Harness 的中文 EPUB 模板重排技能：把已有中文 EPUB，或 TXT + 图片 + 字体散件，换成用户自制成品卷的版式。**只排版，不改写书稿文字。**
 
@@ -12,7 +12,7 @@
 | --- | --- |
 | 待排版的中文 EPUB，或 TXT + 图片散件 | 新书的书稿文字、图片与元数据来源。 |
 | 用户自制成品 EPUB | **首选模板**：CSS、字体槽、目录/副封面结构、版式 class。不会把旧卷正文/简介/彩页当新书内容。 |
-| 用户提供的原字体 | 成品实际使用的字体；默认完整原样嵌入。 |
+| 用户提供的原字体 | 成品实际使用的完整原件；默认完整原样嵌入。模板/参考卷内的字体多为子集，**不复用、不复制**，需按槽位另行提供。 |
 
 没有自制成品时，流程照旧；页面布局优先参照仓库整书模板 [templates/book/epub-template.epub](templates/book/epub-template.epub)。[templates/pages](templates/pages) 下同时提供仓库模板 `OEBPS/Text/` 的**八个 `tmp-*.xhtml` 逐页拆分文件**，可单独查看参考页面的实际标签、类名、行内样式和内嵌 CSS。仓库模板提供页面结构、基础 CSS、副封面排版及自带配色；它不是新书文字内容的来源，字体仍需用户提供，副封面文字、页面取舍和文件名仍要确认。它是排版参考，不是可替代目检的自动成书器。
 
@@ -24,7 +24,7 @@
 | --- | --- | --- |
 | 1. 检查 | `inspect-epub` / `inspect-loose` 建立工作目录；读报告、实际看全部图片，分清源书已有内容和要生成的成品页。 | [制作流程 §1](references/workflow.md)、[报告读法与计划](references/plan-schema.md) |
 | 2. 确认 | 先内嵌工作目录 `images/` 的全部图片预览，再用纯文字编号提问。页面、图片角色、额外小图、命名、出版社按真实回复记录；缺一部分就停下等。 | [确认规则](references/confirmations.md) |
-| 3. 模板与字体 | 用户有成品就 `use-template` 该成品；无参考时优先 `use-template` 仓库整书模板。读报告，逐项确认副封面文字/替换、字体策略、模板 CSS；提供并分配字体槽。 | [模板与成品结构](references/template.md)、[字体与图片](references/fonts.md) |
+| 3. 模板与字体 | 先问是否有自制成品，有就 `use-template` 并沿用真实页面 DOM、class 与布局，只换内容文字；成品字体不复制，仍需用户给完整原字体。没有成品时问是否用 `templates/book/epub-template.epub`，再按需 `use-template`。读报告确认副封面、字体策略、模板 CSS。 | [模板与成品结构](references/template.md)、[字体与图片](references/fonts.md) |
 | 4. 制作 | 编辑 `plan.json`，按源书顺序生成页面、副封面、目录、隔断符、正文、后记、特典；只做已允许的机械清洁。 | [计划格式](references/plan-schema.md)、[模板 CSS/class](references/template.md) |
 | 5. 构建验收 | `name` 预览经用户确认 → `build` → `verify`；读警告，核对封面/副封面、目录、链接、脚注、图片和字体。 | [制作流程 §5–6](references/workflow.md)、[确认规则](references/confirmations.md) |
 | 6. 交付与清理 | 报告实际成品、页数、图片/字体、警告和未用图。交付后才可 `cleanup --dry-run`，展示影响和完整路径，用户明确同意才删除工作目录。 | [交付后清理](references/cleanup.md) |
@@ -49,7 +49,8 @@ python scripts/epub_restyle.py inspect-loose --help
 
 # 用户回复后记录已覆盖的主题
 python scripts/epub_restyle.py confirm .\work\book\plan.json pages images extras naming publisher --user-said "<用户实际回复>"
-python scripts/epub_restyle.py confirm-separator .\work\book\plan.json biaoti1 --user-said "<用户选择全书隔断符样式的原话>"
+# 隔断符默认 biaoti1，无需记录；仅在用户明确换样式时：
+python scripts/epub_restyle.py confirm-separator .\work\book\plan.json biaoti2 --user-said "<用户选择全书隔断符样式的原话>"
 
 # 用户指定模板时
 python scripts/epub_restyle.py use-template .\work\book\plan.json .\成品参考.epub
@@ -61,8 +62,8 @@ python scripts/epub_restyle.py template-css .\work\book\plan.json --style keep -
 python scripts/epub_restyle.py template-conflict .\work\book\plan.json --set C1=extra --user-said "<用户选择保留额外 CSS 值的原话>"
 python scripts/epub_restyle.py template-conflict .\work\book\plan.json --all base --user-said "<用户明确每个冲突都用基础值的原话>"
 
-# 预览并确认成品文件名/位置
-python scripts/epub_restyle.py name .\work\book\plan.json --dir "<成品目录>"
+# 预览并确认成品文件名/位置；省略 --dir 时默认建议 .\Dists\
+python scripts/epub_restyle.py name .\work\book\plan.json
 python scripts/epub_restyle.py name .\work\book\plan.json --user-said "<用户确认 FILENAME/OUTPUT 的原话>"
 
 # 构建与验收
@@ -76,10 +77,13 @@ python scripts/epub_restyle.py cleanup .\work\book\plan.json --user-said "<用�
 
 其他专用操作：`confirm-divider` 记录用户已确认的非章首隔页命名；`template-title`、`template-font`、`template-css`、`template-conflict` 的含义和允许值见 [确认规则](references/confirmations.md) 与 [模板](references/template.md)。用户未回复或只回复一部分时停止等用户，不拿脚本闸门替代理解。
 
-## 当前规则（1.03）
+## 当前规则（1.04）
 
-- **标题 / 隔断符**：只有 `p.pius1` 是小标题，写时去首尾全角空白；`p.biaoti1`、`p.biaoti2` 是全书隔断符样式。先展示候选和模板中的实际样式，用户选定一种（或无）后全书统一，不改符号文字、不编造。未确认候选时 `build` 拒绝。只清除 `p.pius1` 和后记/特典 `h4` 上下紧邻的空行段，不动隔断符上下。
-- **普通段落空白**：正文/后记段首最多去掉两个全角空格 `　`；段尾全角空格清掉。清理后普通段落中仍有连续多个 `　` 时 `build` 拒绝：把原句和建议给用户，按回复改，或用户明确同意保留才记录 `whitespace_layout`。
+- **标题 / 隔断符**：只有 `p.pius1` 是小标题，写时去首尾全角空白；`p.biaoti1`、`p.biaoti2` 是全书隔断符样式，默认采用 `biaoti1`，不强制逐本追问。只有用户明确要求 `biaoti2` 或 `none` 时才用 `confirm-separator` 覆盖；不改符号文字、不编造。只清除 `p.pius1` 和后记/特典 `h4` 上下紧邻的空行段，不动隔断符上下。
+- **普通段落空白**：正文/后记段首最多去掉两个全角空格 `　`；段尾全角空格清掉。清理后普通段落中仍有连续多个 `　` 时 `build` 拒绝，检查报告按相邻段落分组并给出源 XHTML；一次把该组原文和建议都给用户，按回复改或用户明确同意保留才记录 `whitespace_layout`。
+- **模板保真与字体**：有自制成品时，正文、后记、特典、简介、制作信息和目录应按参考真实页面克隆 DOM/class/布局，只换内容与资源；字体槽位从所选 CSS 的实际引用识别，模板内嵌字体一律不复制，必须由用户给全套完整原字体。没有成品时先问是否使用内置参考模板。详见 [模板](references/template.md) 和 [字体](references/fonts.md)。
+- **目录与默认路径**：源目录没有列出的后记/中记/特典，按页询问是否加入新书目录（`toc-page`）；不加入也仍留在书脊。`name` 省略 `--dir` 时默认建议运行目录下的 `Dists\`，实际预览仍需确认。
+- **展示方式**：图片直接内嵌在当前对话/确认消息，不启动浏览器，也不要为预览启动网页服务；只有实际无法完成且用户事先同意时才另议。
 - **带 class 的 span**：不自动去壳或删 class；可能承载模板样式。修改前展示原句、拟议改动和影响的 CSS，逐项取得同意。无 class 的纯排版 span 可去壳。
 - **符号清单**：[config/symbol-rules.json](config/symbol-rules.json) 可自行增删改。默认上下文规则为 `．`/`‧` 的间隔号或点号转换、`╳`→`×`、`♪` 保留并提醒检查字体，未列出的异常符号只提示、不擅改。普通中文标点原样保留。
 - **源书已有脚注**：可按模板用 `a.duokan-footnote` 引用 + `aside` 定义 + `duokan-footnote-content` 列表，图标是每本必带的 `../Images/note.png`；不改注文、不新增注释。没有脚注仍打包 `note.png`。

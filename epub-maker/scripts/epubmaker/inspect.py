@@ -1,9 +1,24 @@
 """Inspect EPUB or loose inputs into a draft plan and report."""
 from __future__ import annotations
 
-from .common import BIG_HEAD_RE, Path, SMALL_HEAD_RE, XHTML_LANG, empty_confirmations, esc_text, ext_of, posixpath, re, shutil
+from .common import BIG_HEAD_RE, Path, SMALL_HEAD_RE, XHTML_LANG, empty_confirmations, esc_text, ext_of, fullwidth_space_groups, normalize_body_blocks, posixpath, re, shutil
 from .source import Source, blocks_text, extract_blocks, is_title_only_message, parse_toc, read_package
 from .confirm import _with_font_help, front_doc_role, is_front_label, is_postscript_label, propose_naming, sync_metadata_from_naming, write_json, write_workdir_marker
+
+def _report_whitespace(a, blocks):
+    """Report one item per contiguous run in its source XHTML file."""
+    groups = fullwidth_space_groups(blocks)
+    if not groups:
+        return
+    a("## 连续全角空格：按来源文件逐组询问")
+    a("")
+    a("以下每组是一个源文件内连续的受影响段落。展示时保留完整原文，不要只摘前两段；询问用户是否保留间距或逐组修改。确认前 build 会拒绝。")
+    for gi, group in enumerate(groups, 1):
+        a("### 空格组 %d — 来源文件 `%s`" % (gi, group["source"]))
+        for pi, para in enumerate(group["paragraphs"], 1):
+            line = "（源行 %s）" % para["line"] if para.get("line") else ""
+            a("%d. %s %s" % (pi, para["text"], line))
+        a("")
 
 def inspect_epub(source, workdir):
     workdir = Path(workdir)
@@ -28,6 +43,8 @@ def inspect_epub(source, workdir):
             continue
         try:
             blocks = extract_blocks(src.read(p), p)
+            for block in blocks:
+                block["_source"] = p
             text = blocks_text(blocks)
             docs[p] = {"blocks": blocks, "has_text": bool(text.strip()), "text": text, "error": None}
         except Exception as e:
@@ -171,6 +188,10 @@ def inspect_epub(source, workdir):
         for it in postscript["items"]:
             if it.get("type") == "text":
                 postscript_paths.add(it["source"])
+        # Keep the source's TOC membership on the page.  Only absent pages
+        # need a new include/exclude decision in the generated book.
+        postscript["source_in_toc"] = bool(postscript_paths) and postscript_paths.issubset(
+            {e.get("path") for e in toc if e.get("path")})
 
     def placement_slot(path):
         if path in section_index_by_path:
@@ -378,6 +399,11 @@ def inspect_epub(source, workdir):
         for e in errors:
             a("- " + e)
         a("")
+    # Report only spacing that survives the mechanical cleanup build will do:
+    # leading indentation of up to two U+3000 and trailing whitespace do not
+    # need a user decision.
+    _report_whitespace(a, normalize_body_blocks([b for p in spine_paths
+                                                  for b in docs.get(p, {}).get("blocks", [])]))
     a("## 自动识别出的正文 Sections（写进 plan.json，请确认）")
     a("")
     for i, s in enumerate(sections):
@@ -389,8 +415,12 @@ def inspect_epub(source, workdir):
     if not sections:
         a("（没有识别出任何章节）")
     a("")
-    a("- 后记（自动识别）：%s" % (("有：`%s`" % postscript["title"]) if postscript else "**没有** —— 将按骨架生成空白 Postscript.xhtml，问用户填什么或是否删除"))
+    a("- 后记（自动识别）：%s" % (("有：`%s`；源目录归属：%s" % (
+        postscript["title"], "原本在源目录中" if postscript.get("source_in_toc")
+        else "源目录未收录；必须询问是否写入成品 contents.xhtml 与 toc.ncx，页面始终保留在书脊"))
+        if postscript else "**没有** —— 将按骨架生成空白 Postscript.xhtml，问用户填什么或是否删除"))
     a("- 特典：**脚本不会自行决定**。默认 `ebook: null`（不生成）。必须问用户有没有特典；有才在 plan 里补上。")
+    a("  若来源中存在特典/中记等不在源目录的附属页，逐页询问是否写入成品目录；用 `toc-page <plan> <postscript|ebook> <include|exclude> --user-said \"<用户实际回复>\"` 记录。")
     a("")
     a("## 图片角色候选（必须由用户确认，脚本不会替用户定角色）")
     a("")
@@ -532,6 +562,8 @@ def inspect_loose(title, author, text_files, images_dir, fonts_dir, workdir, sum
                 heading_report.append(("subhead", f.name, i + 1, s))
             else:
                 blocks.append({"kind": "para", "text": s, "html": esc_text(s)})
+            blocks[-1]["_source"] = str(f)
+            blocks[-1]["_line"] = i + 1
 
     # group by big heading
     sections_blocks = []
@@ -666,8 +698,8 @@ def inspect_loose(title, author, text_files, images_dir, fonts_dir, workdir, sum
     a("- **制作信息**：作者、插画、翻译、润色、图源、嵌字、美工；没提供的不写。填入 `plan.json` → `message`。")
     a("- **有没有特典**：默认 `ebook: null` 不生成；有才加。")
     a("- **简介**：散件默认 `summary: \"blank\"` 空白骨架；有文本就填 `{\"text\": \"…\"}`，不要给文字加样式。")
-    a("- **字体**：把用户给的字体放进 `%s`。`title1.ttf`/`title2.ttf`/任意 `title3.ttf`…都用于副封面，构建自动补 @font-face/.titleN；`illus1.ttf` 用于其余正文页的标题/文字。需要额外样式字体时，问用户**是否需要、用哪个、用在哪**，再导入 `illus2.ttf`、`illus3.ttf`…（脚本自动加类，使用位置由用户决定）。默认整份嵌入；仅当用户明确要求时才用 `--subset-fonts`。不要自行查找、下载或推断字体。" % fdir.resolve())
-    a("- **title.xhtml**：看封面文字风格手工设计，把文件路径填入 `title_xhtml`。")
+    a("- **字体**：先问用户有哪些完整原始字体、各用在哪里，把原件放进 `%s`。`title1.ttf`/`title2.ttf`/任意 `title3.ttf`…用于副封面，`illus1.ttf` 用于正文标题/文字；需要额外字体时先确认槽位与用途。不会从参考 EPUB 或模板提取字体；缺原件时停下等待。" % fdir.resolve())
+    a("- **title.xhtml**：有参考成品/模板时，先沿用它对应用户的原型，只替换文字；没有参考时按用户提供的版式制作。")
     a("- **成品文件名与存放目录**：必须用户确认。收到用户对内容和命名选项的回复后，运行 `name <plan.json> --dir <用户指定的目录>`，把 `FILENAME:`/`OUTPUT:` 发给用户并**再次停下来等确认**；收到实际回复后才运行 `name <plan.json> --user-said \"<用户实际回复原话>\"`。确认前 build 会拒绝。")
     a("")
     a("收到用户实际回复后，才把原话记录到 `confirmations`：")
@@ -678,6 +710,7 @@ def inspect_loose(title, author, text_files, images_dir, fonts_dir, workdir, sum
     a("")
     a("用户只答了其中几类就只记录那几类，其余保持 null 并继续等用户回答。全部确认并完成标题页后才预览 `name --dir ...`，等用户确认路径后再 `name --user-said ...`，最后才 `build`、`verify`。")
     a("")
+    _report_whitespace(a, blocks)
     (workdir / "report.md").write_text("\n".join(_with_font_help(lines)) + "\n", encoding="utf-8")
     write_workdir_marker(workdir)
     return plan

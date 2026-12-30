@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from html import unescape as _html_unescape
-from .common import ASSETS, CONTAINER_XML, HEADING_FALLBACK_TOPIC, IMAGE_EXTS, Path, PlanError, XHTML_LANG, _BLANK_BR_HTML_RE, _NOTE_REF_RE, _dt, clean_ws, compact_css, compact_xhtml_markup, drop_blank_after_pius1, drop_blank_around_headings, esc_attr, esc_text, esc_value, ext_of, heading_fallback_confirmed, image_ext, is_separator_block, json, linkify_html, media_type_for, message_is_disclaimer, message_is_red_notice, message_rule_text, normalize_body_blocks, normalize_body_text, normalize_contents_markup, normalize_summary_text, posixpath, re, require_user_confirmations, resolve_against, sys, uuid, zipfile
+from .common import ASSETS, CONTAINER_XML, HEADING_FALLBACK_TOPIC, IMAGE_EXTS, Path, PlanError, XHTML_LANG, _BLANK_BR_HTML_RE, _NOTE_REF_RE, _dt, clean_ws, compact_css, compact_xhtml_markup, drop_blank_after_pius1, drop_blank_around_headings, esc_attr, esc_text, esc_value, ext_of, fullwidth_space_groups, heading_fallback_confirmed, image_ext, is_separator_block, json, linkify_html, media_type_for, message_is_disclaimer, message_is_red_notice, message_rule_text, normalize_body_blocks, normalize_body_text, normalize_contents_markup, normalize_summary_text, posixpath, re, require_user_confirmations, resolve_against, sys, uuid, zipfile
 from .source import Source, extract_blocks
 from .render import COVER_BLANK_BODY, EBOOK_BLANK_BODY, MESSAGE_BLANK_BODY, POSTSCRIPT_BLANK_BODY, SUMMARY_BLANK_BODY, TITLE_BLANK_BODY, load_blocks_for, referenced_image_names, wrap_xhtml
 from .fonts import relabel_anchor_preserving_markup, subset_title_fonts
@@ -10,6 +10,7 @@ from .confirm import compose_epub_filename, sync_metadata_from_naming, validate_
 from .common import normalize_xml_ampersands
 from .common import _BLANK_BR_LINE_RE
 from .styles import apply_css_conflict_resolutions
+from .prototype import apply_reference_prototypes
 
 _STYLE_EXTRA_IMPORT = '@import url("style-extra.css");'
 _STYLE_EXTRA_IMPORT_RE = re.compile(r"@import\b[^;]*style-extra\.css[^;]*;", re.I)
@@ -30,6 +31,89 @@ def _with_style_extra_import(text):
 
 def _strip_css_comments(text):
     return re.sub(r"/\*.*?\*/", "", text or "", flags=re.S)
+
+
+def _fonts_required_for_layout(css, page_texts):
+    """Return CSS font files actually selected by the generated pages' styles.
+
+    A stylesheet may declare unused title fonts.  They are not requirements for
+    a book whose pages never select them; every selected face still requires
+    its complete original file from the user.
+    """
+    text = _strip_css_comments(css)
+    faces = []
+    for rule in _split_css_rules(text):
+        head, sep, rest = rule.partition("{")
+        if not sep or head.strip().lower() != "@font-face":
+            continue
+        body = rest.rsplit("}", 1)[0]
+        family = re.search(r"font-family\s*:\s*['\"]?([^;'\"]+)", body, re.I)
+        if not family:
+            continue
+        files = re.findall(r"url\(\s*['\"]?[^)\"']*?/Fonts/([^)\"'\s]+)", body, re.I)
+        for name in files:
+            faces.append((family.group(1).strip().lower(), name))
+    families = {family for family, _ in faces}
+
+    def declared_families(body):
+        """Families selected by font-family or the font shorthand."""
+        out = set()
+        for value in re.findall(r"(?<![\w-])font-family\s*:\s*([^;}]+)", body, re.I):
+            out.add(value.split(",")[0].strip(" '\"").lower())
+        for value in re.findall(r"(?<![\w-])font\s*:\s*([^;}]+)", body, re.I):
+            low = value.lower()
+            for family in families:
+                if re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(family), low):
+                    out.add(family)
+        return out
+
+    def style_blocks(source):
+        for rule in _split_css_rules(source):
+            head, sep, rest = rule.partition("{")
+            if not sep:
+                continue
+            name = head.strip()
+            body = rest.rsplit("}", 1)[0]
+            if name.lower().startswith(("@media", "@supports")):
+                yield from style_blocks(body)
+            elif not name.startswith("@"):
+                yield name, body
+
+    def selector_might_match(selector, tags, classes, ids):
+        """Conservative matching: all tokens must occur somewhere in the page.
+
+        This does not resolve ancestor relationships, so an unusual rule can be
+        counted as used even when its exact element is absent.  That can ask for
+        an extra original font, but never silently drops a font actually used.
+        """
+        for group in re.split(r",(?![^()]*\))", selector):
+            if any(c not in classes for c in re.findall(r"\.([A-Za-z_][\w-]*)", group)):
+                continue
+            if any(ident not in ids for ident in re.findall(r"#([A-Za-z_][\w-]*)", group)):
+                continue
+            raw = re.sub(r"\[[^\]]*\]", " ", group)
+            raw = re.sub(r"::?[\w-]+(?:\([^)]*\))?", " ", raw)
+            wanted_tags = re.findall(r"(?:^|[\s>+~,(])\s*([A-Za-z][\w-]*)", raw)
+            if any(tag.lower() not in tags for tag in wanted_tags):
+                continue
+            return True
+        return False
+
+    used_classes, used_ids, used_tags, used_families = set(), set(), set(), set()
+    for raw in page_texts:
+        raw = raw.decode("utf-8") if isinstance(raw, bytes) else str(raw)
+        for tag, attrs in re.findall(r"<([A-Za-z][\w:.-]*)\b([^<>]*)>", raw):
+            used_tags.add(tag.split(":")[-1].lower())
+            for value in re.findall(r"\bclass\s*=\s*[\"']([^\"']+)[\"']", attrs, re.I):
+                used_classes.update(value.split())
+            for value in re.findall(r"\bid\s*=\s*[\"']([^\"']+)[\"']", attrs, re.I):
+                used_ids.add(value)
+            for value in re.findall(r"\bstyle\s*=\s*[\"']([^\"']*)[\"']", attrs, re.I):
+                used_families.update(declared_families(value))
+    for selector, body in style_blocks(text):
+        if selector_might_match(selector, used_tags, used_classes, used_ids):
+            used_families.update(declared_families(body))
+    return sorted({name for family, name in faces if family in used_families})
 
 
 def _split_css_rules(text):
@@ -89,6 +173,37 @@ def _collect_new_css(blocks, existing_text):
     return added, skipped
 
 
+def _auxiliary_in_toc(plan, key, entry):
+    """Return whether a postscript/ebook belongs in the generated TOC.
+
+    Loose mode has no source TOC and keeps the legacy include default.
+    For EPUB input, preserve pages already listed in the source TOC; any
+    auxiliary page absent there needs a recorded user decision.
+    """
+    choice = (plan.get("directory_choices") or {}).get(key)
+    if isinstance(choice, dict) and isinstance(choice.get("include"), bool):
+        return choice["include"]
+    if plan.get("mode", "epub") == "loose":
+        return True
+    # inspect can populate postscript.source_in_toc directly, but ebook is
+    # added to the plan later when the user confirms it exists. In that case
+    # compare its actual text items with the source TOC saved by inspect.
+    if isinstance(entry, dict):
+        paths = {it.get("source") for it in (entry.get("items") or [])
+                 if isinstance(it, dict) and it.get("type") == "text" and it.get("source")}
+        toc_paths = {t.get("path") for t in ((plan.get("candidates") or {}).get("toc") or [])
+                     if isinstance(t, dict) and t.get("path")}
+        if paths and paths.issubset(toc_paths):
+            return True
+    if isinstance(entry, dict) and entry.get("source_in_toc") is True:
+        return True
+    raise PlanError(
+        "%s is not listed in the source TOC. Show this auxiliary page to the user and ask "
+        "whether it should appear in the finished contents.xhtml and toc.ncx (the page itself "
+        "stays in the spine either way). After their reply run: toc-page <plan> %s include|exclude "
+        "--user-said \"<their actual reply>\"" % (key, key))
+
+
 def confirmed_output_path(plan, plan_dir):
     """Return the confirmed output path; refuses to guess a filename or directory."""
     require_user_confirmations(plan)
@@ -135,7 +250,11 @@ def build_from_plan(plan_path, subset_fonts=False):
     plan_dir = plan_path.parent
     plan = json.loads(plan_path.read_text(encoding="utf-8"))
     separator_style = plan.get("separator_style") or {}
-    separator_class = separator_style.get("class") if isinstance(separator_style, dict) else None
+    # biaoti1 is the book-wide default separator.  Only an explicit choice of
+    # biaoti2/none changes it; discovering candidates no longer triggers a
+    # mandatory style questionnaire.  Which rows are separators is still a
+    # candidate that must be confirmed by the heading/paragraph review.
+    separator_class = (separator_style.get("class") if isinstance(separator_style, dict) else None) or "biaoti1"
     plan["metadata"] = dict(plan.get("metadata") or {})
     sync_metadata_from_naming(plan)
     mode = plan.get("mode", "epub")
@@ -244,6 +363,11 @@ def build_from_plan(plan_path, subset_fonts=False):
             for p in sorted(fdp.iterdir()):
                 if p.is_file() and p.suffix.lower() in (".ttf", ".otf", ".woff", ".woff2", ".ttc"):
                     fonts[p.name] = p.read_bytes()
+    if not fonts:
+        raise PlanError(
+            "missing user-provided original font files. Inspect which font roles the reference "
+            "needs, ask the user to provide the complete original files, and set fonts_dir to "
+            "that directory. Embedded/subset fonts from a reference or template are never reused.")
     # ---- stylesheets: template/base + optional style-extra.css ------------
     builtin_css_text = files["OEBPS/Styles/style.css"].decode("utf-8")
     base_css_text = builtin_css_text
@@ -390,6 +514,15 @@ def build_from_plan(plan_path, subset_fonts=False):
         fn = fn.strip("\"' ")
         if fn and fn not in required_fonts:
             required_fonts.append(fn)
+    required_for_layout = _fonts_required_for_layout(font_css_text, pages.values())
+    missing_user_fonts = sorted(req for req in required_for_layout if req not in fonts)
+    if missing_user_fonts:
+        raise PlanError(
+            "missing user-provided complete original font files required by the final CSS: %s. "
+            "List the required font files and where they are used, then wait for the user to "
+            "provide every original in fonts_dir. Never extract or reuse fonts embedded in "
+            "a reference or template, and do not substitute a default font."
+            % ", ".join(missing_user_fonts))
     if not fonts:
         font_warnings.append("no user fonts found; put fonts in fonts_dir: " + str(fonts_dir))
     else:
@@ -501,14 +634,6 @@ def build_from_plan(plan_path, subset_fonts=False):
         return '    <div class="illus duokan-image-single"><img alt="%s" src="../Images/%s"/></div>' % (esc_attr(alt), esc_attr(name))
 
     def render_blocks(blocks, heading_style, skip_images=None):
-        if any(b.get("kind") == "para" and is_separator_block(b) for b in blocks):
-            reply = ((plan.get("confirmations") or {}).get("separator_style") or {})
-            if (separator_class not in ("biaoti1", "biaoti2", "none")
-                    or not isinstance(reply, dict)
-                    or not str(reply.get("user_said") or "").strip()):
-                raise PlanError("separator candidates found: show every candidate and the biaoti1/biaoti2 styles "
-                                "to the user, ask which ONE style to use (or to leave them ordinary), then run "
-                                "confirm-separator <plan> <biaoti1|biaoti2|none> --user-said \"<actual reply>\"")
         """heading_style: 'section' (headings are pius1) or 'back' (first heading h4.illus1)."""
         out = []
         first_heading = [True]
@@ -526,14 +651,15 @@ def build_from_plan(plan_path, subset_fonts=False):
             raw = b.get("text", "")
             if "\u3000\u3000" in _html_unescape(re.sub(r"<[^>]+>", "", raw or b.get("html", ""))):
                 long_space.append(raw)
+        space_groups = fullwidth_space_groups(blocks)
         decision = (plan.get("confirmations") or {}).get("whitespace_layout")
-        if long_space and not (isinstance(decision, dict) and str(decision.get("user_said") or "").strip()):
+        if space_groups and not (isinstance(decision, dict) and str(decision.get("user_said") or "").strip()):
             raise PlanError(
-                "consecutive full-width spaces remain in ordinary paragraph(s): %r. "
-                "Show each original paragraph and the proposed layout to the user, wait for their reply, "
+                "consecutive full-width spaces remain. Show EACH group below, with the source "
+                "XHTML file and every affected paragraph, to the user; wait for their reply. "
                 "then either edit the blocks as requested or, if they accept keeping the spacing, run "
-                "confirm <plan> whitespace_layout --user-said \"<their actual reply>\""
-                % (long_space[:2],))
+                "confirm <plan> whitespace_layout --user-said \"<their actual reply>\".\n"
+                + json.dumps(space_groups, ensure_ascii=False, indent=2))
         note_defs = {}
         for b in blocks:
             if b.get("kind") == "footnote_def":
@@ -671,10 +797,13 @@ def build_from_plan(plan_path, subset_fonts=False):
         allblocks = []
         for it in items:
             if it["type"] == "image":
-                allblocks.append({"kind": "image", "src": it["source"]})
+                allblocks.append({"kind": "image", "src": it["source"], "_source": it["source"]})
             elif it["type"] == "text":
                 data = src.read(it["source"])
-                allblocks.extend(extract_blocks(data, it["source"]))
+                extracted = extract_blocks(data, it["source"])
+                for block in extracted:
+                    block["_source"] = it["source"]
+                allblocks.extend(extracted)
             elif it["type"] == "blocks":
                 allblocks.extend(it.get("blocks", []))
         return allblocks
@@ -1045,12 +1174,16 @@ def build_from_plan(plan_path, subset_fonts=False):
         page_order = augmented
 
     # ---- contents page --------------------------------------------------
+    include_post_in_toc = bool(built_post) and _auxiliary_in_toc(plan, "postscript", post)
+    include_ebook_in_toc = bool(built_ebook) and _auxiliary_in_toc(plan, "ebook", eb)
     contents_entries = []
     for idx, s in enumerate(built_sections):
         target = chapter_start.get(idx, {}).get("file", s["file"])
         contents_entries.append((target, s["title"]))
-    if built_post:
+    if include_post_in_toc:
         contents_entries.append(("Postscript.xhtml", built_post["title"]))
+    if include_ebook_in_toc:
+        contents_entries.append((built_ebook["file"], built_ebook["title"]))
 
     cloned_contents = False
     tc_contents = tc.get("contents_xhtml") if tc else None
@@ -1315,9 +1448,9 @@ def build_from_plan(plan_path, subset_fonts=False):
         if e["kind"] == "section":
             nav.append((e["title"], chapter_start.get(sec_i, {}).get("file", e["file"])))
             sec_i += 1
-    if built_post:
+    if include_post_in_toc:
         nav.append((built_post["title"], built_post["file"]))
-    if built_ebook:
+    if include_ebook_in_toc:
         nav.append((built_ebook["title"], built_ebook["file"]))
 
     ncx = ['<?xml version="1.0" encoding="UTF-8"?>',
@@ -1339,6 +1472,9 @@ def build_from_plan(plan_path, subset_fonts=False):
         ncx.append('    </navPoint>')
     ncx += ['  </navMap>', '</ncx>', '']
     files["OEBPS/toc.ncx"] = "\n".join(ncx).encode("utf-8")
+
+    prototype_report = apply_reference_prototypes(
+        plan, pages, page_order, plan_dir, {name for name, _reason in blank_pages}, cloned_contents)
 
     for n in sorted(pages):
         page = pages[n]
@@ -1380,6 +1516,7 @@ def build_from_plan(plan_path, subset_fonts=False):
         "blank_reasons": {b[0]: b[1] for b in blank_pages},
         "fonts": sorted(fonts),
         "fonts_required_by_css": required_fonts,
+        "fonts_required_for_layout": required_for_layout,
         "fonts_missing": font_warnings_with_missing,
         "font_warnings": font_warnings,
         "font_classes_added": auto_font_classes,
@@ -1399,6 +1536,7 @@ def build_from_plan(plan_path, subset_fonts=False):
         "packaged_images": sorted(images),
         "unused_images": unused_images,
         "notes": notes,
+        "template_prototypes": prototype_report,
     }
     write_json(plan_dir / "build-report.json", report)
     if src:

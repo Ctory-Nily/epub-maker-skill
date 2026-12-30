@@ -18,7 +18,7 @@
 | `mode` | `"epub"` 或 `"loose"`，由检查命令决定。 |
 | `source` | 源书路径或散件输入根目录；不在构建时拿别的源替换。 |
 | `output_dir`、`output`、`output_confirmed`、`output_confirmation` | `name --dir` 预览后确认的目录、完整成品路径。输出确认保存用户原话及当时解析的路径/文件名，改了命名要重来。 |
-| `confirmations` | 用户实际回复：`pages`、`images`、`extras`、`naming`、`publisher`，及可选 `heading_fallback`、`trailing_divider_naming`、`whitespace_layout`。由 `confirm` 写。 |
+| `confirmations` | 用户实际回复：`pages`、`images`、`extras`、`naming`、`publisher`，及可选 `heading_fallback`、`trailing_divider_naming`、`whitespace_layout`（保留正文连续全角空格时）。由 `confirm` 写。`inspect` 报告的连续全角空格按源文件、连续性段分组，须展示整组再问。 |
 | `naming` | 本书命名字段，见下。 |
 | `metadata` | 实际写入 OPF 的元数据；由命名对齐，并保留源书有依据的字段。 |
 | `cover` | 封面资源，通常是 `OEBPS/Images/cover.jpg`（源包内路径或实际格式）；没有图/确认省略才有特殊空态，不能凭空造封面。 |
@@ -33,6 +33,7 @@
 | `title_xhtml` | 副封面文件的路径，相对计划目录或绝对值。`title.xhtml` 输出的内容来自这里；缺失则生成空白提醒，不能直接交付。 |
 | `extra_css` | 本次新增样式文件路径（相对计划目录或绝对值）；输出落在 `style-extra.css`。 |
 | `separator_style` | `confirm-separator` 写的整本选择 `{class: "biaoti1"|"biaoti2"|"none", user_said: "..."}`。 |
+| `directory_choices` | 源目录未列出的辅助页是否加入新目录，由 `toc-page <plan> postscript\|ebook include\|exclude --user-said "..."` 写入 `{include, user_said, ...}`。源目录已列的沿用；不加入也不删书脊页。 |
 | `template_clone`、`template_confirmations` | `use-template` 导入状态（CSS 路径/来源、是否需独立 extra 取舍、基础与额外 CSS 冲突 `css_conflicts`）及 `template-title`、`template-font`、`template-css`、`template-conflict` 的真实回复（`css_conflicts` 逐项记录）。 |
 
 路径可以是工作目录相对值或绝对路径；最终写入成品的图片名由计划指定/归一化。不要让用户系统临时路径成为不该打包的相对资源。
@@ -123,10 +124,15 @@ Loose 示例：
 
 ## 模板确认与资源目录
 
-- `use-template <plan> <template.epub>` 把模板信息写入 `template_clone`、在工作目录放复制后的标题候选（`template-title-…xhtml`）、目录候选（`template-contents-…`）、字体和样式副本，并写 `template-report.md`。计划 `title_xhtml` 指到候选；只改它的可见文字，别修改模板原书。
+- `use-template <plan> <template.epub>` 把模板信息写入 `template_clone`、在工作目录放标题候选（`template-title-…xhtml`）、目录候选（`template-contents-…`）、样式副本与 DOM 原型（`prototypes` 记录来源与角色），并写 `template-report.md`。它**不复制任何模板字体**，`fonts_copied` 恒为空；`reference_font_files` 只告知不要使用的引用文件，`font_slots` 是最终 CSS 实际引用到的槽位。计划 `title_xhtml` 指到候选；只改它的可见文字，别修改模板原书。
 - `template_confirmations.title_mode` 和 `.font_policy` 是含 `value` 与 `user_said` 的记录。通过 `template-title`、`template-font` 或使用 `use-template --title-mode --font-policy --user-said` 写入。`value` 可按实际答复描述，通常副封面用 `template`（沿用模式）或 `custom`（另排）；不要只因为程序接受任意非空字符串就乱写。
 - `template_confirmations.css` 含 `style`、`extra`、`user_said`，由 `template-css` 写入。选项与报告影响见 [模板与成品结构](template.md)。模板 CSS 选择是路径闸门，也要实际核对模板报告中的样式效果。
 - `extra_css` 是**本次书**追加文件，不是模板复制件。你可以在其中定义副封面方案、对模板原类不合适的局部样式等；build 把有效新规则追加到成品 `style-extra.css`。不要整份重贴模板 CSS，以免重复规则/字体名冲突。模板自带的页内 `<style>` 在导入时自动提取为额外 CSS 来源；若模板另有独立 `style-extra.css`，其处理看 `template-css` 确认结果，不能与本次新规则混为一谈。若 `template_clone.css_conflicts` 有 `C1`…，用 `template-conflict` 逐条记录用户选择；未处理时 build 拒绝，处理只修改生成的副本中的对应声明。
+
+## 模板原型与成品页面
+
+- 有用户自制成品或已确认使用仓库模板时，生成器优先复用原型中的页面 DOM、类和布局，只替换为新书真实内容与资源；仅在用户确认后局部改写。`template-report.md` 与 `build-report.json` 的 `template_prototypes` 逐页记录来源、状态与替换项：`cloned` 为实际克隆，`cloned-by-contents-builder` 为沿用目录原型，`fallback` 为尝试沿用但目录条目对不上而回退通用生成（`reason` 记录原因），`no-prototype` 为参考没有对应原型而采用通用生成。未沿用原型的页面也须向用户说明，不能声称已沿用参考版式。
+- 模板报告中的字体文件名只是说明，不是可复制的字体。成品所用槽位均须用户在 `fonts_dir` 提供完整原字体；缺失时 `build` 拒绝，不能拿参考卷子集改名充数。
 
 ## 符号规则
 

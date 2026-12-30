@@ -228,6 +228,26 @@ def normalize_body_blocks(blocks):
         result.append(nb)
     return result
 
+def fullwidth_space_groups(blocks):
+    """Group contiguous ordinary paragraphs with leftover U+3000 by source file."""
+    groups = []
+    current = None
+    for index, b in enumerate(blocks):
+        if b.get("kind") not in ("para", "footnote_def") or (b.get("kind") == "para" and is_separator_block(b)):
+            current = None
+            continue
+        raw = b.get("text") or b.get("html") or ""
+        plain = html.unescape(re.sub(r"<[^>]+>", "", raw))
+        if "\u3000\u3000" not in plain:
+            current = None
+            continue
+        source = b.get("_source") or "(来源文件未记录；请核对该段来源)"
+        if current is None or current["source"] != source:
+            current = {"source": source, "paragraphs": []}
+            groups.append(current)
+        current["paragraphs"].append({"block_index": index, "text": plain, "line": b.get("_line")})
+    return groups
+
 def drop_blank_after_pius1(lines):
     """Remove generated blank paragraphs immediately following a pius1 title."""
     out = []

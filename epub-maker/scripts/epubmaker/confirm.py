@@ -88,6 +88,19 @@ def record_user_confirmations(plan_path, topics, user_said):
     write_json(plan_path, plan)
     print("USER CONFIRMATION RECORDED: " + ", ".join(topics))
 
+
+def record_directory_choice(plan_path, page, include, user_said):
+    """Record the per-page answer for an auxiliary page absent from the source TOC."""
+    if page not in ("postscript", "ebook"):
+        raise PlanError("directory choice must be postscript or ebook")
+    reply = _user_reply(user_said)
+    plan_path = Path(plan_path).resolve()
+    plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    plan.setdefault("directory_choices", {})[page] = {
+        "include": bool(include), "user_said": reply}
+    write_json(plan_path, plan)
+    print("DIRECTORY CHOICE RECORDED: %s -> %s" % (page, "include" if include else "exclude"))
+
 def record_separator_style(plan_path, class_name, user_said):
     """Record the single separator style chosen by the user for this book."""
     reply = _user_reply(user_said)
@@ -299,8 +312,12 @@ def sync_metadata_from_naming(plan):
         md["creator"] = naming["author"]
         md["creators"] = [naming["author"]]
     md["language"] = "zh-TW" if naming.get("script") == "繁" else XHTML_LANG
-    md["subjects"] = ["轻小说"]
-    md["rights"] = "制作者：DSH"
+    # Source metadata for the actual book outranks template carrier defaults.
+    # Only fill missing fields; never replace confirmed subjects or rights.
+    if not md.get("subjects"):
+        md["subjects"] = ["轻小说"]
+    if not md.get("rights"):
+        md["rights"] = "制作者：DSH"
     return md
 
 def validate_naming(plan):
@@ -332,7 +349,12 @@ def set_output_name(plan_path, output_dir=None, user_said=None):
                             "then run name --user-said \"<their actual reply>\"")
     validate_naming(plan)
     sync_metadata_from_naming(plan)
+    # With no --dir, suggest the invocation directory's Dists folder.  This
+    # remains an unconfirmed suggestion: only the explicit --user-said call
+    # below sets output_confirmed.
     chosen_dir = output_dir or plan.get("output_dir")
+    if not chosen_dir and user_said is None:
+        chosen_dir = str((Path.cwd() / "Dists").resolve())
     if not chosen_dir:
         raise PlanError("no output directory: pass --dir <directory chosen by the user>")
     if output_dir:
